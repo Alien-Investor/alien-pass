@@ -288,7 +288,8 @@ Schlüsselableitung schafft, und schlägt eine passende Argon2-Stufe vor.
   - Drei **interne** Audits am Desktop-Zweig (22./23.09.2026: zweimal die Hülle, einmal das PIN-Entsperren samt Zusammenspiel der drei
     Pforten), alle Funde behoben — kein unabhängiges Audit.
 - **Grenzen, ehrlich benannt**: Im Hintergrund leert die Android-App die Zwischenablage nur, solange Android sie nicht eingefroren
-  hat (meist nach dem zweiten App-Wechsel); danach erst beim Zurückkehren. Ab Android 13 leert das System nach etwa 1 h selbst, davor nicht.
+  hat (meist nach dem zweiten App-Wechsel); danach erst beim Zurückkehren. Sie leert dabei die ganze Zwischenablage, also auch, was man inzwischen in
+  einer anderen App kopiert hat. Ab Android 13 leert das System nach etwa 1 h selbst, davor nicht.
   Im Browser gibt es keine Maskierung der Clipboard-Vorschau. Die Tastatur-App sieht alles, was man tippt; die Android-App bittet sie seit v1.22, daraus
   nichts zu lernen (Gboard zeigt dann sein Inkognito-Symbol) — das ist nur eine Bitte, nicht jede Tastatur hält sich daran. Passwort und 2FA im selben Tresor schwächen die Faktor-Trennung —
   kritische Konten besser mit Aegis absichern.
