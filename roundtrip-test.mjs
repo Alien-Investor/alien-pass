@@ -15,6 +15,45 @@ const src = readFileSync('app.js','utf8');
   const av=(src.match(/^const APP_VERSION = '([^']*)';/m)||[])[1];
   if(!vn||av!==vn) throw new Error(`APP_VERSION (${av}) != VERSION_NAME (${vn})`);
   console.log('  ✓ APP_VERSION', av, '= VERSION_NAME'); }
+// CHANGELOG-Abschnitt der aktuellen Version ohne Platzhalter (v1.25, Release-Audit run-14 B7, wortgleich Sachwert-Tresor v3.12 roundtrip-test.mjs): früh, schon
+// in der Batterie vor Commit und Tag — make-release.sh prüft dasselbe noch einmal am Tag, bevor der Text öffentlich wird. Bis v1.24 prüfte nur make-release.sh.
+{   const vn=(readFileSync('VERSION','utf8').match(/^VERSION_NAME=(.+)$/m)||[])[1]?.trim(), cl=readFileSync('CHANGELOG.md','utf8');
+  // Abschnitt wie make-release.sh (awk: Start = erste Zeile mit $1=="##" und $2=="v<Version>", Ende = nächste Zeile mit $1=="##"; run-13 r2c-3):
+  // ein Kopf in anderer Form („## v1.25—…“, eingerückt) oder ein Ende, das keine Versionsüberschrift in Spalte 0 ist, stoppt schon hier, nicht erst beim Release
+  const L=cl.split('\n'), f1=l=>l.trim().split(/\s+/), esc=vn.replace(/\./g,'\\.');
+  const st=L.findIndex(l=>{ const f=f1(l); return f[0]==='##'&&f[1]==='v'+vn; });
+  const kopf=L.filter(l=>l.includes('##')&&new RegExp('v'+esc+'(?![0-9.])').test(l));
+  if(st<0&&kopf.length) throw new Error(`CHANGELOG: Kopf v${vn} in anderer Form als „## v${vn} …“ (${kopf[0].slice(0,40)})`);
+  if(st>=0&&!new RegExp('^## v'+esc+'( |$)').test(L[st])) throw new Error(`CHANGELOG: Kopf v${vn} nicht in Spalte 0 (${L[st].slice(0,40)})`);
+  const en=st<0?-1:L.findIndex((l,k)=>k>st&&f1(l)[0]==='##');
+  if(en>=0&&!/^## v[0-9]+(\.[0-9]+)+( |$)/.test(L[en])) throw new Error(`CHANGELOG-Abschnitt v${vn} endet nicht an einer Versionsüberschrift (${L[en].slice(0,60)})`);
+  const i=st, sec=st<0?'':L.slice(st+1,en<0?undefined:en).join('\n');
+  // Dieselbe Regel wie make-release.sh (run-13 c-3/r2c-3): OHNE Ausnahme für Links und Kästchen, dazu {…}, ???, XX,
+  // vX.Y, YYYY/JJJJ, TT.MM, <Wort> (GitHub verschluckt unbekannte Tags still) und jede ``` / ~~~ (Codeblock)
+  // run-14 B7: auch „<!--“ und ein „@“ außerhalb von `…` (zeilenweise wie sed in make-release.sh)
+  // run-14 d-2 (Runde 1, gleiche Fälle wie make-release.sh): jede Form <! / <? / </ (GitHub verschluckt sie), Zahl-Entität &# und &commat; (würden zu @), ein
+  // maskierter Backtick \` und jeder nach dem Entfernen der `…`-Paare übrige Backtick; Flag u, damit {0,300} Zeichen zählt wie grep -P unter C.UTF-8 (ohne u
+  // zählte ein Emoji doppelt, [ + 151 Emoji + ] ging nur hier durch)
+  // run-14 r2d-5 (Runde 2, gleiche Regel in make-release.sh): schon jede Folge aus ZWEI Backticks — CommonMark paart nur gleich lange Folgen, die Paar-Entfernung
+  // unten einzelne („``a`b`` @nutzer `“ bestand beide Parser); in keinem Stand des CHANGELOG steht ``
+  const ph=sec.match(/\[[^\]]{0,300}\]|\{[^}]{1,80}\}|\?\?\?|\bX{2,}\b|\bvX\.Y\b|\b(?:YYYY|JJJJ)\b|\bTT\.MM\b|<[A-Za-zÄÖÜäöü][^<>\n]{0,40}>|<[!?\/]|&#|\\`|`{2}|~{3}/u)||sec.match(/\b(TODO|TBD|FIXME)\b|&commat/iu)
+    ||sec.replace(/`[^`\n]*`/g,'').match(/[@`]/);
+  if(ph) throw new Error(`Platzhalter oder Codeblock im CHANGELOG-Abschnitt v${vn}: ${ph[0]}`);
+  console.log('  ✓ CHANGELOG v'+vn+(i<0?' (noch kein Abschnitt)':'')+' ohne Platzhalter und Codeblock, Kopf und Ende wie make-release.sh'); }
+// Git-Prüfblock wortgleich (v1.25, Release-Audit run-14 nc-1): die Hülle git() und die Prüfungen git_konfig_ok (Erlaubtliste) und git_objekte_ok (git fsck,
+// alternates/grafts/shallow) stehen in make-release.sh, build-apk.sh und desktop/build-desktop.sh byte-gleich (ohne ganze Kommentarzeilen) und werden in jedem
+// Skript außerhalb ihrer Definition aufgerufen. Sonst ginge z. B. ein Desktop-Bau ohne fsck unbemerkt durch, und make-release prüft nur sich selbst.
+// Ohne git-crypt-Schlüssel (öffentlicher Klon) sind die Skripte verschlüsselt — dann übersprungen.
+{ const fs=['make-release.sh','build-apk.sh','desktop/build-desktop.sh'], teile={}; let enc=0;
+  for(const f of fs){ const t=readFileSync(f,'latin1'); if(t.startsWith('\0GITCRYPT')){ enc++; continue; }
+    const L=t.split('\n'), keinK=l=>!/^\s*#/.test(l), fn=n=>{ const s=L.findIndex(l=>l.startsWith(n+'() {')); if(s<0) throw new Error(`${n}() fehlt in ${f}`);
+      if(n==='git') return [s,s,L[s]]; const e=L.findIndex((l,i)=>i>s&&l==='}'); if(e<0) throw new Error(`${n}() ohne Ende in ${f}`); return [s,e,L.slice(s,e+1).filter(keinK).join('\n')]; };
+    const r={}, weg=new Set(); for(const n of ['git','git_konfig_ok','git_objekte_ok']){ const [s,e,b]=fn(n); r[n]=b; for(let i=s;i<=e;i++) weg.add(i); }
+    const rest=L.filter((l,i)=>!weg.has(i)&&keinK(l)).join('\n');
+    for(const n of ['git_konfig_ok','git_objekte_ok']) if(!new RegExp('^\\s*'+n+'\\s+\\S','m').test(rest)) throw new Error(`${n} wird in ${f} nicht aufgerufen`);
+    teile[f]=r; }
+  const ff=Object.keys(teile); for(const n of ['git','git_konfig_ok','git_objekte_ok']) for(const f of ff.slice(1)) if(teile[f][n]!==teile[ff[0]][n]) throw new Error(`${n}() in ${f} weicht von ${ff[0]} ab`);
+  console.log('  ✓ Git-Prüfblock (git, git_konfig_ok, git_objekte_ok) in '+(enc?ff.length+' von 3 Skripten (Rest verschlüsselt)':'allen drei Skripten')+' wortgleich und aufgerufen'); }
 const a = src.indexOf('/* === VAULT-FORMAT BEGIN ==='), z = src.indexOf('/* === VAULT-FORMAT END === */');
 if(a<0||z<0) throw new Error('Sentinel nicht gefunden');
 const region = src.slice(a, z);

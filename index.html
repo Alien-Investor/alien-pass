@@ -24,12 +24,12 @@
   --red:#ff4466; --red-dim:rgba(255,68,102,.15);
   --yellow:#ffcc44; --orange:#ff8844;
   --bg:#000; --card-bg:#050f0d; --border:rgba(0,255,204,.2);
-  --text-dim:#4a7a6d; --text-mid:#7ab8a8;
+  --text-dim:#528577; --text-mid:#7ab8a8;   /* --text-dim v1.25 (run-14 F-12, Design-Abgleich 12.12.2026): #4a7a6d lag bei kleiner Schrift unter 4,5:1 */
 }
 [data-theme="soft"]{
   --neon:#00c8a0; --neon-dim:rgba(0,200,160,.15); --neon-mid:rgba(0,200,160,.35);
   --bg:#0d1a2b; --card-bg:#0f2535; --border:rgba(0,200,160,.18);
-  --text-dim:#5d8f82; --text-mid:#8ac8b8; --red:#e03355; --red-dim:rgba(224,51,85,.15);
+  --text-dim:#629587; --text-mid:#8ac8b8; --red:#f2758b; --red-dim:rgba(242,117,139,.15);   /* v1.25 (run-14 F-12): alle Stellen ≥ 4,5:1, auch Rot auf --red-dim */
 }
 [data-theme="soft"] body::after{opacity:.35;}
 *{margin:0;padding:0;box-sizing:border-box;}
@@ -113,6 +113,7 @@ select option{background:#06120f;}
 .btn.danger:hover{box-shadow:0 0 14px rgba(255,68,102,.4);}
 .btn.sm{padding:6px 10px;font-size:.68rem;}
 .btn.icon{padding:6px 8px;letter-spacing:0;}
+#trash-n:empty{display:none;}   /* leerer Zähler ist sonst ein Flex-Kind: gap schiebt das Papierkorb-Symbol 4 px nach links */
 .row{display:flex;gap:12px;flex-wrap:wrap;}
 .row>*{flex:1;min-width:120px;}
 .xrow{display:flex;gap:8px;margin-bottom:6px;align-items:stretch;}
@@ -129,6 +130,10 @@ a{color:var(--neon);}
 .gate{max-width:440px;margin:6vh auto 0;}
 .gate .card{padding:26px;}
 .meter{margin-top:4px;font-size:.78rem;}
+/* Stärke-Balken: vier Kästchen als CSS statt ▮▯ (v1.25, fix-sym). Farbe kommt vom umgebenden Span (Stufe), gefüllt = .on; aria-hidden, der Text daneben trägt die Aussage. */
+.meter-bars{display:inline-flex;gap:2px;margin-right:.5em;vertical-align:-.08em;}
+.meter-bars i{display:block;width:.42em;height:.85em;border:1px solid currentColor;border-radius:1px;box-sizing:border-box;}
+.meter-bars i.on{background:currentColor;}
 
 /* TABS */
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px;justify-content:center;}
@@ -146,6 +151,22 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appeara
 .list-count{text-align:center;color:var(--text-dim);font-size:.72rem;letter-spacing:1px;padding:14px 0 2px;}
 .health{font-size:.76rem;letter-spacing:1px;margin-bottom:12px;color:var(--text-mid);}
 .health.bad{color:var(--orange);}
+/* Warn- und OK-Zeichen als Maske statt ⚠/✓ im Text (v1.25, run-14 F-12b; Symbolregel 06.12.2026: alte Samsung-Geräte färben Text-Symbole als Emoji ein).
+   Farbe folgt dem Text (currentColor), Form im Kit-Stil (Linien, runde Enden). Die Texte selbst tragen kein Zeichen mehr. */
+.sym-warn::before,.sym-ok::before{content:'';display:inline-block;width:1.05em;height:1.05em;margin-right:.45em;vertical-align:-.17em;background:currentColor;}
+.sym-warn::before{-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5 21.5 20H2.5z'/%3E%3Cpath d='M12 9.5v4.5M12 17.2v.1'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5 21.5 20H2.5z'/%3E%3Cpath d='M12 9.5v4.5M12 17.2v.1'/%3E%3C/svg%3E") center/contain no-repeat;}
+.sym-ok::before{-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5l5 5L19.5 7'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5l5 5L19.5 7'/%3E%3C/svg%3E") center/contain no-repeat;}
+/* Weitere Symbole als Maske (v1.25, run-14 fix-sym; Symbolregel 06.12.2026: keine ★ ☆ ✕ ☑ ▾ ▮▯ im sichtbaren Text, alte Samsung-Geräte färben sie ein).
+   Muster: das Symbol ist ein ::before in currentColor, die Form steht in --sym (data:-SVG, viewBox 24, Linien 2–2,4, runde Enden wie das Kit). In einem Flex-Knopf
+   (.btn) setzt gap den Abstand zum Text; .sym-end stellt das Symbol hinter den Text (nur in Flex-Containern). Reine Symbol-Knöpfe tragen aria-label + title (i18n). */
+.sym-star::before,.sym-star-o::before,.sym-x::before,.sym-sel::before{content:'';display:inline-block;flex:none;width:1.15em;height:1.15em;vertical-align:-.2em;background:currentColor;-webkit-mask:var(--sym) center/contain no-repeat;mask:var(--sym) center/contain no-repeat;}
+.sym-end::before{order:1;}
+.sym-star::before{--sym:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M12 2.5l3.09 6.26 6.91 1.01-5 4.87 1.18 6.88L12 18.27l-6.18 3.25 1.18-6.88-5-4.87 6.91-1.01z'/%3E%3C/svg%3E");}
+.sym-star-o::before{--sym:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2.5l3.09 6.26 6.91 1.01-5 4.87 1.18 6.88L12 18.27l-6.18 3.25 1.18-6.88-5-4.87 6.91-1.01z'/%3E%3C/svg%3E");}
+.sym-x::before{--sym:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E");}
+.sym-sel::before{--sym:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.5' y='3.5' width='17' height='17' rx='3.5'/%3E%3Cpath d='M8 12.3l2.8 2.8 5.4-5.7'/%3E%3C/svg%3E");}
+.pill.sym-star::before{width:1.35em;height:1.35em;vertical-align:-.3em;}   /* Favorit-Abzeichen: nur das Symbol, Wort in aria-label/title */
+.help-inner .sym-sel::before{color:var(--neon);}   /* Verweis im Handbuch wie der fett gesetzte Knopfname daneben */
 .entry{display:flex;align-items:center;gap:12px;padding:12px 10px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .15s;}
 .entry:hover{background:var(--neon-dim);}
 .entry .av{width:36px;height:36px;border-radius:50%;border:1px solid var(--neon-mid);display:flex;align-items:center;justify-content:center;font-family:'Orbitron',sans-serif;font-weight:700;font-size:.9rem;color:var(--neon);background:rgba(0,0,0,.4);flex-shrink:0;}
@@ -193,9 +214,15 @@ input[type=range]{accent-color:var(--neon);padding:0;height:26px;}
 .combo-row{display:flex;gap:8px;}
 .combo-row input{flex:1;}
 .combo-native{display:none;}
+/* Schmales Auswahlfeld (Trenner im Generator, v1.25 fix-sym): Optionen sind Worte („Leerzeichen“/„keiner“ statt ␣/∅). Mindestbreite für das längste Wort, und die
+   Liste darf breiter als der Knopf werden (max-content), damit auch bei größerer Systemschrift nichts abgeschnitten wird. */
+.combo-fit{width:auto;min-width:7.4rem;}
+.combo-fit .combo-menu{right:auto;min-width:100%;width:max-content;}
 .combo-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(0,0,0,.4);border:1px solid var(--border);border-radius:3px;color:var(--neon);font-family:'Share Tech Mono',monospace;font-size:.9rem;padding:9px 10px;cursor:pointer;text-align:left;}
 .combo-btn:hover{border-color:var(--neon-mid);}
-.caret{color:var(--text-dim);flex:none;}
+/* Pfeil der Auswahlfelder als Maske (Chevron) statt ▾ (v1.25, fix-sym); leeres <span class="caret" aria-hidden="true">, Farbe wie bisher --text-dim */
+.caret{color:var(--text-dim);flex:none;display:inline-block;width:1em;height:1em;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E") center/contain no-repeat;}
+.btn .caret{width:1.4em;height:1.4em;}
 .combo-menu{position:absolute;left:0;right:0;top:100%;margin-top:4px;z-index:60;background:var(--card-bg);border:1px solid var(--neon-mid);border-radius:3px;max-height:190px;overflow-y:auto;box-shadow:0 0 14px rgba(0,255,204,.2);}
 .combo-opt{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--border);color:var(--text-mid);font-family:'Share Tech Mono',monospace;font-size:.85rem;letter-spacing:1px;padding:10px;cursor:pointer;}
 .combo-opt:last-child{border-bottom:0;}
@@ -208,11 +235,9 @@ input[type=range]{accent-color:var(--neon);padding:0;height:26px;}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--card-bg);border:1px solid var(--neon-mid);color:var(--neon);padding:10px 18px;border-radius:4px;z-index:200;font-size:.8rem;letter-spacing:1px;box-shadow:0 0 20px rgba(0,255,204,.3);max-width:92vw;text-align:center;}
 /* Toast mit Knopf („Rückgängig“ nach dem Löschen — Kit-Baustein aus Alien Notes v1.1, v1.9): toast(msg,{action:{label,fn},ms}); ohne Aktion trägt der Knopf keinen Text. Sperren räumt Toast und Aktion (hideToast). */
 .toast{display:flex;align-items:center;justify-content:center;gap:12px;width:max-content;}   /* max-content: ein fixiertes Element mit left:50% bekäme sonst nur die halbe Fensterbreite und bräche „2 Einträge im Papierkorb“ dreizeilig um (Sichtprüfung v1.9) */
-/* Toast durchlässig NUR, solange eine Auswahl-Liste offen ist (v1.24, Querfund Ausgaben-Tracker v1.8): der Toast (z 200) lag über offenen Kombi-Menüs (z 60) und
-   fing Tipps auf Einträge unter seiner Meldung ab (verify-v124, Abschnitte 1 und 2). Dauerhaft durchlässig hieße: ein Tipp auf die Meldung trifft blind, was darunter
-   liegt — auf dem Sperrbildschirm „Entsperren“ mit leerem Feld, also ein Fehlversuch (Review v1.24, gemessen in Abschnitt 6). „Rückgängig“ nimmt Tipps immer an.
-   Ohne :has() (sehr alte WebView) bleibt der Toast undurchlässig wie bis v1.23. */
-html:has(.combo-menu:not(.hidden)) .toast{pointer-events:none;}
+/* Toast bleibt undurchlässig (v1.25, run-14 F-7): ein Tipp auf die Meldung geht nur an einen Eintrag einer OFFENEN Auswahl-Liste genau darunter (Klick-Listener
+   am #toast in app.js). NICHT zurückholen: html:has(.combo-menu:not(.hidden)) .toast{pointer-events:none} (v1.24) — sie ließ den Tipp auch auf OK der Rückfrage
+   „Kategorie…“, auf Kästchen des Formulars und auf „Jetzt sperren“ durch (gemessen, verify-v125 Abschnitt 50). */
 .toast-btn{pointer-events:auto;flex-shrink:0;background:none;border:1px solid var(--neon-mid);border-radius:3px;color:var(--neon);font-family:'Orbitron',sans-serif;font-weight:700;font-size:.66rem;letter-spacing:1px;text-transform:uppercase;padding:6px 10px;cursor:pointer;}
 .toast-btn:hover{background:var(--neon-dim);}
 /* Rückfrage-Dialog (statt confirm(): der Android-Systemdialog erbt FLAG_SECURE nicht — Querfund Alien Notes, Gerät 25.09.2026; v1.9)
@@ -234,11 +259,16 @@ html:has(.combo-menu:not(.hidden)) .toast{pointer-events:none;}
 .sel-bar{position:fixed;left:0;right:0;bottom:0;z-index:90;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;background:var(--card-bg);border-top:1px solid var(--neon-mid);box-shadow:0 -6px 18px rgba(0,0,0,.5);}
 .sel-bar .sel-count{font-size:.74rem;letter-spacing:1px;color:var(--neon);margin-right:4px;min-width:6.5em;}
 .sel-bar .btn{padding:6px 9px;letter-spacing:1px;font-size:.66rem;} .sel-bar .btn:disabled{opacity:.4;}
-html.selmode .container{padding-bottom:140px;} html.selmode .toast{bottom:104px;}
+html.selmode .container{padding-bottom:calc(var(--selbar-h,113px) + 27px);} html.selmode .toast{bottom:calc(var(--selbar-h,113px) + 9px);}   /* gemessene Leistenhöhe (renderSelBar/ResizeObserver setzen --selbar-h; v1.25 R2, run-14 r2bc-5): Toast 9 px darüber, Liste mit Luft; Ersatz 113 px = dreizeilig (vorher fest 122/140 px, vierzeilig zu knapp) */
 .help-btn{position:absolute;top:0;right:0;width:36px;height:36px;border:1px solid var(--neon-mid);border-radius:50%;background:var(--neon-dim);color:var(--neon);font-family:'Orbitron',sans-serif;font-weight:700;font-size:1.05rem;cursor:pointer;z-index:5;display:flex;align-items:center;justify-content:center;}
 .lang-btn{position:absolute;top:0;left:0;height:36px;padding:0 10px;border:1px solid var(--neon-mid);border-radius:18px;background:var(--neon-dim);color:var(--neon);font-family:'Orbitron',sans-serif;font-weight:700;font-size:.7rem;letter-spacing:1px;cursor:pointer;z-index:5;}
 .lang-btn:hover,.help-btn:hover{box-shadow:0 0 12px rgba(0,255,204,.45);}
 .help-overlay{position:fixed;inset:0;background:rgba(0,8,6,.975);z-index:100;overflow-y:auto;-webkit-overflow-scrolling:touch;}
+/* Handbuch: nur sein eigener Balken (v1.25, run-14 F-11, Querfund Alien Notes v1.15). Selektor bewusst #help-overlay: #detail-overlay trägt dieselbe Klasse, mit
+   .help-overlay rollte am Desktop bei offenem Detail die Liste nicht mehr. Gemessen in der echten Hülle (verify-desktop [2zb]): vorher Seite 10 px + Overlay 10 px,
+   danach nur das Overlay; Markieren im Handbuch und im Detail unverändert, Rollstand bleibt. */
+html:has(#help-overlay:not(.hidden)){overflow:hidden;}
+#help-overlay{overscroll-behavior:contain;}
 .help-inner{max-width:760px;margin:0 auto;padding:0 18px 60px;}
 .help-head{display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:0;background:rgba(0,8,6,.99);padding:16px 0 12px;border-bottom:1px solid var(--neon-dim);margin-bottom:6px;z-index:2;}
 .help-head .logo{font-size:1.05rem;overflow-wrap:anywhere;text-align:left;}
@@ -304,7 +334,7 @@ html.desk .no-desk{display:none;}
       <button class="btn ghost sm" style="margin-top:10px" data-action="suggestPass" data-i18n="setup.suggest">Passphrase vorschlagen (6 Würfelwörter)</button>
       <label style="margin-top:14px" data-i18n="setup.kdf">Schlüsselableitung (Argon2id)</label>
       <div class="combo">
-        <button class="combo-btn" data-action="toggleCombo" data-arg="setup-kdf"><span id="cb-setup-kdf"></span><span class="caret">▾</span></button>
+        <button class="combo-btn" data-action="toggleCombo" data-arg="setup-kdf"><span id="cb-setup-kdf"></span><span class="caret" aria-hidden="true"></span></button>
         <select class="combo-native" id="setup-kdf">
         <option value="32768" data-i18n="setup.kdfLight">Leicht — 32 MiB (ältere Geräte)</option>
         <option value="65536" selected data-i18n="setup.kdfStd">Standard — 64 MiB</option>
@@ -369,7 +399,7 @@ html.desk .no-desk{display:none;}
         <div class="search-row">
           <input id="search" type="search" placeholder="Suchen (Titel, Nutzer, URL)…" data-i18n-ph="list.search" data-input="renderList" autocomplete="off" autocapitalize="none" spellcheck="false">
           <button class="btn sm" data-action="newEntry" title="Neuer Eintrag" data-i18n-title="list.newTitle">+</button>
-          <button id="sel-btn" class="btn sm icon ghost" data-action="selStart" title="Mehrere Einträge auswählen" data-i18n-title="list.selTitle" aria-label="Mehrere Einträge auswählen" data-i18n-aria="list.selTitle">☑</button>
+          <button id="sel-btn" class="btn sm icon ghost sym-sel" data-action="selStart" title="Mehrere Einträge auswählen" data-i18n-title="list.selTitle" aria-label="Mehrere Einträge auswählen" data-i18n-aria="list.selTitle"></button>
           <button id="trash-btn" class="btn sm icon ghost" data-action="openTrash" title="Papierkorb" aria-label="Papierkorb"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9.5 7V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V7"/><path d="M6.6 7l.8 12a2 2 0 0 0 2 1.9h5.2a2 2 0 0 0 2-1.9L17.4 7"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span id="trash-n"></span></button>
         </div>
         <div id="cat-chips" class="chips"></div>
@@ -411,7 +441,7 @@ html.desk .no-desk{display:none;}
         <div class="combo" id="cat-combo">
           <div class="combo-row">
             <input id="f-cat" type="text" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="z.B. Privat, Arbeit, Finanzen — leer = ohne" data-i18n-ph="f.catPh" data-action="openCatMenu" data-input="catInput">
-            <button class="btn sm ghost" data-action="toggleCatMenu" aria-label="Kategorien" data-i18n-aria="aria.cats"><span class="caret">▾</span></button>
+            <button class="btn sm ghost" data-action="toggleCatMenu" aria-label="Kategorien" data-i18n-aria="aria.cats"><span class="caret" aria-hidden="true"></span></button>
           </div>
           <div id="cat-menu" class="combo-menu hidden"></div>
         </div>
@@ -446,9 +476,9 @@ html.desk .no-desk{display:none;}
               <input id="fg-wc" type="range" min="4" max="10" value="6" data-gen="wc" data-input="genChanged">
               <div class="chk-grid">
                 <label class="chk"><span data-i18n="gen.sep">Trenner</span>
-                  <div class="combo" style="width:auto;min-width:86px">
-                    <button class="combo-btn" style="padding:4px 8px" data-action="toggleCombo" data-arg="fg-sep"><span id="cb-fg-sep"></span><span class="caret">▾</span></button>
-                    <select class="combo-native" id="fg-sep" data-gen="sep" data-change="genChanged"><option value="-">-</option><option value=" ">␣</option><option value=".">.</option><option value="">∅</option></select>
+                  <div class="combo combo-fit">
+                    <button class="combo-btn" style="padding:4px 8px" data-action="toggleCombo" data-arg="fg-sep"><span id="cb-fg-sep"></span><span class="caret" aria-hidden="true"></span></button>
+                    <select class="combo-native" id="fg-sep" data-gen="sep" data-change="genChanged"><option value="-">-</option><option value=" " data-i18n="gen.sepSpace">Leerzeichen</option><option value=".">.</option><option value="" data-i18n="gen.sepNone">keiner</option></select>
                     <div id="cm-fg-sep" class="combo-menu hidden"></div>
                   </div>
                 </label>
@@ -536,9 +566,9 @@ html.desk .no-desk{display:none;}
           <input id="gen-wc" type="range" min="4" max="10" value="6" data-gen="wc" data-input="genChanged">
           <div class="chk-grid">
             <label class="chk"><span data-i18n="gen.sep">Trenner</span>
-              <div class="combo" style="width:auto;min-width:86px">
-                <button class="combo-btn" style="padding:4px 8px" data-action="toggleCombo" data-arg="gen-sep"><span id="cb-gen-sep"></span><span class="caret">▾</span></button>
-                <select class="combo-native" id="gen-sep" data-gen="sep" data-change="genChanged"><option value="-">-</option><option value=" ">␣</option><option value=".">.</option><option value="">∅</option></select>
+              <div class="combo combo-fit">
+                <button class="combo-btn" style="padding:4px 8px" data-action="toggleCombo" data-arg="gen-sep"><span id="cb-gen-sep"></span><span class="caret" aria-hidden="true"></span></button>
+                <select class="combo-native" id="gen-sep" data-gen="sep" data-change="genChanged"><option value="-">-</option><option value=" " data-i18n="gen.sepSpace">Leerzeichen</option><option value=".">.</option><option value="" data-i18n="gen.sepNone">keiner</option></select>
                 <div id="cm-gen-sep" class="combo-menu hidden"></div>
               </div>
             </label>
@@ -594,7 +624,7 @@ html.desk .no-desk{display:none;}
         <input type="file" id="csv-file" accept=".csv,text/csv,text/plain" class="hidden" data-change="importCsv">
         <button class="btn ghost" style="margin-top:8px" data-action="pickFile" data-arg="csv-file" data-i18n="csv.pick">CSV-Datei wählen</button>
         <div id="csv-msg" class="muted" style="margin-top:10px"></div>
-        <p class="warn" style="margin-top:12px" data-i18n-html="csv.warn">⚠ Die Export-Datei liegt <strong>unverschlüsselt</strong> auf dem Gerät. Nach dem Import sofort löschen (Downloads-Ordner) — auch im Ursprungs-Manager den Export nicht liegen lassen.</p>
+        <p class="warn sym-warn" style="margin-top:12px" data-i18n-html="csv.warn">Die Export-Datei liegt <strong>unverschlüsselt</strong> auf dem Gerät. Nach dem Import sofort löschen (Downloads-Ordner) — auch im Ursprungs-Manager den Export nicht liegen lassen.</p>
       </div>
     </div>
 
@@ -604,7 +634,7 @@ html.desk .no-desk{display:none;}
         <h2 data-i18n="set.secTitle">Sicherheit</h2>
         <label data-i18n="set.autolock">Sperren nach Inaktivität</label>
         <div class="combo" style="max-width:260px">
-          <button class="combo-btn" data-action="toggleCombo" data-arg="set-autolock"><span id="cb-set-autolock"></span><span class="caret">▾</span></button>
+          <button class="combo-btn" data-action="toggleCombo" data-arg="set-autolock"><span id="cb-set-autolock"></span><span class="caret" aria-hidden="true"></span></button>
           <select class="combo-native" id="set-autolock" data-change="setAutolock">
           <option value="0" data-i18n="set.off">Aus</option>
           <option value="1" data-i18n="set.al1">1 Minute</option>
@@ -616,7 +646,7 @@ html.desk .no-desk{display:none;}
         </div>
         <label data-i18n="set.bgLock">Sperren im Hintergrund nach</label>
         <div class="combo" style="max-width:260px">
-          <button class="combo-btn" data-action="toggleCombo" data-arg="set-bglock"><span id="cb-set-bglock"></span><span class="caret">▾</span></button>
+          <button class="combo-btn" data-action="toggleCombo" data-arg="set-bglock"><span id="cb-set-bglock"></span><span class="caret" aria-hidden="true"></span></button>
           <select class="combo-native" id="set-bglock" data-change="setBgLock">
           <option value="0" data-i18n="set.bg0">sofort</option>
           <option value="30" data-i18n="set.bg30">30 Sekunden</option>
@@ -627,7 +657,7 @@ html.desk .no-desk{display:none;}
         </div>
         <label data-i18n="set.clip">Zwischenablage leeren nach</label>
         <div class="combo" style="max-width:260px">
-          <button class="combo-btn" data-action="toggleCombo" data-arg="set-clip"><span id="cb-set-clip"></span><span class="caret">▾</span></button>
+          <button class="combo-btn" data-action="toggleCombo" data-arg="set-clip"><span id="cb-set-clip"></span><span class="caret" aria-hidden="true"></span></button>
           <select class="combo-native" id="set-clip" data-change="setClipClear">
           <option value="15" data-i18n="set.c15">15 Sekunden</option>
           <option value="30" data-i18n="set.c30">30 Sekunden</option>
@@ -648,7 +678,7 @@ html.desk .no-desk{display:none;}
           <button class="btn" style="margin-top:12px" data-action="totpStart" data-i18n="set.totpEnable">Hürde aktivieren</button>
         </div>
         <div id="totp-setup" class="hidden">
-          <p class="muted" data-i18n-html="set.totpSetup1">In <strong>Aegis</strong> hinzufügen — ohne Kamera möglich: „Schlüssel kopieren“ → in Aegis „Eintrag manuell hinzufügen“ → Typ <em>TOTP</em> → einfügen. Oder „QR als Bild speichern“ → in Aegis „+“ → QR-Scan → aus Bild importieren.</p>
+          <p class="muted" data-i18n-html="set.totpSetup1">In <strong>Aegis</strong> hinzufügen — ohne Kamera möglich: „Schlüssel kopieren“, dann in Aegis „Eintrag manuell hinzufügen“, Typ <em>TOTP</em> wählen und einfügen. Oder „QR als Bild speichern“, dann in Aegis „+“ › QR-Scan › aus Bild importieren.</p>
           <div class="center" style="margin:8px 0"><canvas id="totp-qr" style="background:#fff;border-radius:6px;padding:8px;max-width:240px;width:100%;image-rendering:pixelated"></canvas></div>
           <div class="secret-box" id="totp-secret"></div>
           <div class="row" style="margin-top:8px">
@@ -671,7 +701,7 @@ html.desk .no-desk{display:none;}
       </div>
       <div class="card hidden" id="bio-card">
         <h2 data-i18n="set.bioTitle">Fingerabdruck-Entsperren (Android)</h2>
-        <div id="bio-alert" class="warn hidden" style="margin-bottom:12px"></div>
+        <div id="bio-alert" class="warn sym-warn hidden" style="margin-bottom:12px"></div>
         <div id="bio-off">
           <p class="muted" data-i18n-html="set.bioOffIntro">Entsperrt den Tresor mit dem Fingerabdruck des Geräts statt mit der Passphrase. <strong>Ehrlich gesagt:</strong> Ein Fingerabdruck ist bequem, aber erzwingbar — an einer Grenze oder von jemandem, der deine Hand führt. Android bindet den Schlüssel an jede starke Biometrie des Geräts: Wo eine starke Gesichtserkennung eingerichtet ist (manche Stock-Pixel; auf GrapheneOS nicht), öffnet auch sie den Tresor, nach einem Bestätigungs-Tipp. Die Passphrase bleibt der eigentliche Schutz: Sie wird nach jedem Neustart des Handys verlangt (solange der Haken unten aus ist), nach einem Passphrase-Wechsel und sobald ein neuer Fingerabdruck im System eingerichtet wird. Technisch schließt ein vom Android-Keystore verwahrter Zufallsschlüssel den Datenschlüssel auf; nichts davon gelangt in Backups.</p>
           <label class="chk" style="margin-top:12px"><input type="checkbox" id="bio-keep"> <span data-i18n="set.bioKeep">Auch nach einem Neustart des Handys mit Fingerabdruck entsperren (ab Werk aus)</span></label>
@@ -738,7 +768,7 @@ html.desk .no-desk{display:none;}
   <div class="help-inner">
     <div class="help-head">
       <div class="logo" id="d-title"></div>
-      <button class="btn ghost sm" data-action="closeDetail" data-i18n="help.closeX">Schließen ✕</button>
+      <button class="btn ghost sm sym-x sym-end" data-action="closeDetail" data-i18n="help.closeX">Schließen</button>
     </div>
     <div id="d-body"></div>
     <div class="detail-actions">
@@ -755,12 +785,12 @@ html.desk .no-desk{display:none;}
   <div class="help-inner">
     <div class="help-head">
       <div class="logo" data-i18n="help.title">Handbuch</div>
-      <button class="btn ghost sm" data-action="closeHelp" data-i18n="help.closeX">Schließen ✕</button>
+      <button class="btn ghost sm sym-x sym-end" data-action="closeHelp" data-i18n="help.closeX">Schließen</button>
     </div>
 
     <h2 data-i18n="help.h1">Was ist Alien Pass?</h2>
     <p data-i18n-html="help.p1">Ein <strong>lokaler, verschlüsselter Passwort-Manager</strong>. Läuft komplett <strong>offline</strong> — keine Cloud, kein Server, keine Telemetrie, kein Konto. Die Android-App hat nicht einmal eine Internet-Berechtigung. Deine Passwörter verlassen das Gerät nie im Klartext.</p>
-    <p class="warn" data-i18n="help.warn">⚠ Es gibt keinen Reset und kein Backdoor. Vergisst du deine Passphrase, sind die Daten unwiederbringlich weg. Lege regelmäßig ein Backup an und bewahre die Passphrase sicher auf.</p>
+    <p class="warn sym-warn" data-i18n="help.warn">Es gibt keinen Reset und kein Backdoor. Vergisst du deine Passphrase, sind die Daten unwiederbringlich weg. Lege regelmäßig ein Backup an und bewahre die Passphrase sicher auf.</p>
 
     <h2 class="only-desk" data-i18n="help.hDesk">Desktop-Fassung (Linux)</h2>
     <ul class="only-desk" data-i18n-html="help.lDesk">
@@ -780,7 +810,7 @@ html.desk .no-desk{display:none;}
       <li>Einträge anlegen — vier Typen: <strong>Login</strong> (Nutzer, optional E-Mail, Passwort, URL, TOTP), <strong>Notiz</strong> (nur verschlüsselter Text), <strong>Karte</strong> (Inhaber, Nummer, Ablauf, CVV, PIN) und <strong>Konto</strong> (Inhaber, IBAN, BIC, Bank, PIN). Jeder Eintrag kann bis zu acht <strong>Zusatzfelder</strong> tragen — frei benannt (App-PIN, Telefon-Kennwort, Sicherheitsfrage …) und immer geheim: im Detail nur nach „Anzeigen“, mit eigenem Kopier-Button. So muss nichts davon im Klartext in die Notizen.</li>
       <li><strong>Kategorien</strong> wie Ordner: im Formular frei eintippen (Vorschläge aus den vorhandenen). Die Liste filtert oben per Chip; eine Kategorie verschwindet, sobald kein Eintrag sie mehr trägt.</li>
       <li><strong>Typ ändern</strong> geht auch nachträglich, aber die Felder des alten Typs (z.B. Passwort und TOTP eines Logins) werden dabei gelöscht — die App fragt vorher nach. Ein Backup bringt sie nicht zurück, weil beim Zusammenführen die neuere Änderung gewinnt.</li>
-      <li>Auf einen Eintrag tippen → Detailansicht mit Kopier-Buttons. Passwörter, Kartennummer, CVV und PINs erscheinen nur auf Anfrage; IBAN und BIC stehen im Klartext (werden zum Überweisen gebraucht, stehen auf jeder Rechnung).</li>
+      <li>Ein Tipp auf einen Eintrag öffnet die Detailansicht mit Kopier-Buttons. Passwörter, Kartennummer, CVV und PINs erscheinen nur auf Anfrage; IBAN und BIC stehen im Klartext (werden zum Überweisen gebraucht, stehen auf jeder Rechnung).</li>
       <li><strong>Passwort ändern ohne Risiko:</strong> das neue Passwort erst als Zusatzfeld (z.B. „neu“) speichern, dann auf der Website ändern und einmal neu anmelden. Klappt die Anmeldung, das neue ins Passwortfeld übernehmen und das Zusatzfeld löschen. So geht keines verloren, falls die Website die Änderung nicht übernimmt.</li>
     </ul>
 
@@ -808,20 +838,20 @@ html.desk .no-desk{display:none;}
     </ul>
 
     <h2 data-i18n="help.h5b">Aegis-Hürde beim Entsperren</h2>
-    <p data-i18n-html="help.p5b">Optional verlangt die App nach der Passphrase einen Aegis-Code (Einstellungen → Aegis-Hürde). <strong>Was sie leistet:</strong> Wer deine Passphrase abgeschaut hat und dein entsperrtes Handy in der Hand hält, kommt ohne deine Aegis-App nicht hinein. <strong>Was sie nicht leistet:</strong> Der TOTP-Schlüssel liegt im Tresor selbst. Wer die Tresordatei <em>und</em> die Passphrase besitzt, entschlüsselt sie außerhalb der App — das Format ist offen dokumentiert. Ein echter zweiter Faktor braucht eine Instanz, die ihn erzwingt (bei Cloud-Diensten der Server). Für eine lokale Datei bleibt die Passphrase der einzige kryptografische Schutz; mach sie lang.</p>
+    <p data-i18n-html="help.p5b">Optional verlangt die App nach der Passphrase einen Aegis-Code (Einstellungen › Aegis-Hürde). <strong>Was sie leistet:</strong> Wer deine Passphrase abgeschaut hat und dein entsperrtes Handy in der Hand hält, kommt ohne deine Aegis-App nicht hinein. <strong>Was sie nicht leistet:</strong> Der TOTP-Schlüssel liegt im Tresor selbst. Wer die Tresordatei <em>und</em> die Passphrase besitzt, entschlüsselt sie außerhalb der App — das Format ist offen dokumentiert. Ein echter zweiter Faktor braucht eine Instanz, die ihn erzwingt (bei Cloud-Diensten der Server). Für eine lokale Datei bleibt die Passphrase der einzige kryptografische Schutz; mach sie lang.</p>
 
     <h2 class="only-desk" data-i18n="help.hPin">Schnell-Entsperren mit PIN (Desktop)</h2>
-    <p class="only-desk" data-i18n-html="help.pPin">Optional ersetzt eine PIN nach einer Sperre die Passphrase (Einstellungen → Schnell-Entsperren mit PIN). <strong>Wie es funktioniert:</strong> Beim Einrichten verpackt die App eine Kopie des Datenschlüssels unter einem aus deiner PIN abgeleiteten Schlüssel (Argon2id, dieselben Parameter wie der Tresor) und hält diese Kopie <em>nur im Arbeitsspeicher</em>. Eine Sperre durch Inaktivität oder den Hintergrund räumt die Sitzung wie bisher ab, diese verpackte Kopie bleibt; die PIN öffnet sie wieder. Nichts davon wird auf die Platte geschrieben, die Tresordatei bleibt unverändert, Backups tragen nichts davon mit. Beim Beenden der App ist die Kopie weg, spätestens nach 24 Stunden verwirft die App sie selbst: Der nächste Start verlangt die Passphrase. <strong>Was es kostet:</strong> Sechs Ziffern sind ein winziger Suchraum. Mit den Argon2-Parametern des Tresors ist er auf einer gewöhnlichen CPU in wenigen Stunden durchprobiert, auf einer einzelnen Grafikkarte in etwa zehn Minuten — als Schutz für die Tresordatei reicht das nie, jede weitere Ziffer verzehnfacht nur den Aufwand. Die PIN schützt allein diese Kopie im Arbeitsspeicher. „Gesperrt“ heißt mit PIN darum nicht mehr „Schlüssel aus dem Speicher gelöscht“: Wer den Arbeitsspeicher des laufenden Programms auslesen kann, hat den verpackten Schlüssel und kann PINs offline durchprobieren — die drei Fehlversuche sind eine Regel im Code, keine kryptografische Grenze. <strong>Was die PIN verwirft:</strong> drei Fehlversuche, ein Passphrase-Wechsel, das Löschen des Tresors, eine getauschte Tresordatei oder veränderte Kopfdaten (ist nur der Inhalt beschädigt, meldet die App das und behält die PIN), der Ablauf der 24 Stunden und das Beenden der App. Danach öffnet nur die Passphrase den Tresor; eine neue PIN richtest du in den Einstellungen ein. <strong>Der bewusste Riegel:</strong> „Jetzt sperren“ (Strg+L) behält die PIN, verlangt aber einmal die Passphrase — danach gilt die PIN wieder. Wer einen Rechner mit anderen teilt oder unverschlüsselten Swap hat, lässt die PIN aus.</p>
+    <p class="only-desk" data-i18n-html="help.pPin">Optional ersetzt eine PIN nach einer Sperre die Passphrase (Einstellungen › Schnell-Entsperren mit PIN). <strong>Wie es funktioniert:</strong> Beim Einrichten verpackt die App eine Kopie des Datenschlüssels unter einem aus deiner PIN abgeleiteten Schlüssel (Argon2id, dieselben Parameter wie der Tresor) und hält diese Kopie <em>nur im Arbeitsspeicher</em>. Eine Sperre durch Inaktivität oder den Hintergrund räumt die Sitzung wie bisher ab, diese verpackte Kopie bleibt; die PIN öffnet sie wieder. Nichts davon wird auf die Platte geschrieben, die Tresordatei bleibt unverändert, Backups tragen nichts davon mit. Beim Beenden der App ist die Kopie weg, spätestens nach 24 Stunden verwirft die App sie selbst: Der nächste Start verlangt die Passphrase. <strong>Was es kostet:</strong> Sechs Ziffern sind ein winziger Suchraum. Mit den Argon2-Parametern des Tresors ist er auf einer gewöhnlichen CPU in wenigen Stunden durchprobiert, auf einer einzelnen Grafikkarte in etwa zehn Minuten — als Schutz für die Tresordatei reicht das nie, jede weitere Ziffer verzehnfacht nur den Aufwand. Die PIN schützt allein diese Kopie im Arbeitsspeicher. „Gesperrt“ heißt mit PIN darum nicht mehr „Schlüssel aus dem Speicher gelöscht“: Wer den Arbeitsspeicher des laufenden Programms auslesen kann, hat den verpackten Schlüssel und kann PINs offline durchprobieren — die drei Fehlversuche sind eine Regel im Code, keine kryptografische Grenze. <strong>Was die PIN verwirft:</strong> drei Fehlversuche, ein Passphrase-Wechsel, das Löschen des Tresors, eine getauschte Tresordatei oder ein veränderter Schlüsselbereich (ist die Datei nur beschädigt oder nicht lesbar, meldet die App das und behält die PIN), der Ablauf der 24 Stunden und das Beenden der App. Danach öffnet nur die Passphrase den Tresor; eine neue PIN richtest du in den Einstellungen ein. <strong>Der bewusste Riegel:</strong> „Jetzt sperren“ (Strg+L) behält die PIN, verlangt aber einmal die Passphrase — danach gilt die PIN wieder. Wer einen Rechner mit anderen teilt oder unverschlüsselten Swap hat, lässt die PIN aus.</p>
 
     <h2 class="no-desk" data-i18n="help.h5c">Fingerabdruck-Entsperren</h2>
-    <p class="no-desk" data-i18n-html="help.p5c">Optional entsperrt der Fingerabdruck des Geräts den Tresor (Einstellungen → Fingerabdruck, nur Android-App). <strong>Wie es funktioniert:</strong> Der Datenschlüssel wird zusätzlich unter einem Zufallsschlüssel verpackt; den verwahrt der Android-Keystore und gibt ihn nur nach einem starken Fingerabdruck heraus, jedes Mal neu. Die Tresordatei selbst bleibt unverändert, Backups tragen nichts davon mit. <strong>Was es kostet:</strong> Ein Fingerabdruck ist kein Geheimnis. Er lässt sich erzwingen — von jemandem, der deine Hand führt, oder an einer Grenze; die Passphrase in deinem Kopf nicht. Darum verlangt die App die Passphrase nach jedem Neustart des Handys (beim nächsten Start wird der Fingerabdruck-Slot verworfen und nach der Passphrase mit frischem Zufall neu angelegt), nach einem Passphrase-Wechsel und sobald ein neuer Fingerabdruck im System eingerichtet wird. Wurde ein Fingerabdruck neu registriert, richtet die App den Zugang auch nach einem Neustart nicht selbst wieder ein, sondern zeigt eine Warnung, bis du sie liest oder bewusst neu aktivierst (seit v1.6.1). Der Neustart-Zwang ist eine Regel im Code, keine kryptografische Garantie. <strong>Der Schalter „auch nach Neustart“ (ab Werk aus):</strong> Beim Aktivieren lässt sich ankreuzen, dass der Fingerabdruck über einen Neustart hinaus gilt. Der Neustart-Zwang schützt nur in einem Fall: Jemand kennt oder erzwingt deine Geräte-PIN und kann deinen Finger erzwingen — dann hilft ein Neustart, weil die App danach die Passphrase will. GrapheneOS startet ab Werk neu, sobald das Handy 18 Stunden am Stück gesperrt bleibt (einstellbar von 10 Minuten bis 72 Stunden); wer den Zähler kurz stellt oder das Handy oft lange liegen lässt, tippt die Passphrase entsprechend oft. Mit dem Haken bleibt nach einem Neustart allein die Geräte-PIN-Pflicht des Systems; die App verlangt die Passphrase dann nur noch nach einem Passphrase-Wechsel, bei einem neuen Fingerabdruck und nach „Jetzt sperren“. Ändern geht nur durch Deaktivieren und erneutes Aktivieren. <strong>Welche Biometrie zählt:</strong> Android bindet den Schlüssel an jede Biometrie der Klasse „stark“ auf dem Gerät. Wo eine starke Gesichtserkennung eingerichtet ist (manche Stock-Pixel; GrapheneOS hat keine), öffnet auch sie den Tresor, nach einem Bestätigungs-Tipp. <strong>Der bewusste Riegel:</strong> „Jetzt sperren“ in den Einstellungen heißt: Der nächste Start verlangt die Passphrase — kein Fingerabdruck-Knopf, kein Prompt; danach gilt der Fingerabdruck wieder, ohne Neu-Aktivierung. Vor einer Grenze, vor dem Weitergeben des Handys, immer wenn ein Finger erzwungen werden könnte. Im Zweifel: Handy neu starten, dann gilt nur die Passphrase (wenn der Haken aus ist).</p>
+    <p class="no-desk" data-i18n-html="help.p5c">Optional entsperrt der Fingerabdruck des Geräts den Tresor (Einstellungen › Fingerabdruck, nur Android-App). <strong>Wie es funktioniert:</strong> Der Datenschlüssel wird zusätzlich unter einem Zufallsschlüssel verpackt; den verwahrt der Android-Keystore und gibt ihn nur nach einem starken Fingerabdruck heraus, jedes Mal neu. Die Tresordatei selbst bleibt unverändert, Backups tragen nichts davon mit. <strong>Was es kostet:</strong> Ein Fingerabdruck ist kein Geheimnis. Er lässt sich erzwingen — von jemandem, der deine Hand führt, oder an einer Grenze; die Passphrase in deinem Kopf nicht. Darum verlangt die App die Passphrase nach jedem Neustart des Handys (beim nächsten Start wird der Fingerabdruck-Slot verworfen und nach der Passphrase mit frischem Zufall neu angelegt), nach einem Passphrase-Wechsel und sobald ein neuer Fingerabdruck im System eingerichtet wird. Wurde ein Fingerabdruck neu registriert, richtet die App den Zugang auch nach einem Neustart nicht selbst wieder ein, sondern zeigt eine Warnung, bis du sie liest oder bewusst neu aktivierst (seit v1.6.1). Der Neustart-Zwang ist eine Regel im Code, keine kryptografische Garantie. <strong>Der Schalter „auch nach Neustart“ (ab Werk aus):</strong> Beim Aktivieren lässt sich ankreuzen, dass der Fingerabdruck über einen Neustart hinaus gilt. Der Neustart-Zwang schützt nur in einem Fall: Jemand kennt oder erzwingt deine Geräte-PIN und kann deinen Finger erzwingen — dann hilft ein Neustart, weil die App danach die Passphrase will. GrapheneOS startet ab Werk neu, sobald das Handy 18 Stunden am Stück gesperrt bleibt (einstellbar von 10 Minuten bis 72 Stunden); wer den Zähler kurz stellt oder das Handy oft lange liegen lässt, tippt die Passphrase entsprechend oft. Mit dem Haken bleibt nach einem Neustart allein die Geräte-PIN-Pflicht des Systems; die App verlangt die Passphrase dann nur noch nach einem Passphrase-Wechsel, bei einem neuen Fingerabdruck und nach „Jetzt sperren“. Ändern geht nur durch Deaktivieren und erneutes Aktivieren. <strong>Welche Biometrie zählt:</strong> Android bindet den Schlüssel an jede Biometrie der Klasse „stark“ auf dem Gerät. Wo eine starke Gesichtserkennung eingerichtet ist (manche Stock-Pixel; GrapheneOS hat keine), öffnet auch sie den Tresor, nach einem Bestätigungs-Tipp. <strong>Der bewusste Riegel:</strong> „Jetzt sperren“ in den Einstellungen heißt: Der nächste Start verlangt die Passphrase — kein Fingerabdruck-Knopf, kein Prompt; danach gilt der Fingerabdruck wieder, ohne Neu-Aktivierung. Vor einer Grenze, vor dem Weitergeben des Handys, immer wenn ein Finger erzwungen werden könnte. Im Zweifel: Handy neu starten, dann gilt nur die Passphrase (wenn der Haken aus ist).</p>
 
     <h2 data-i18n="help.h6">Passwort-Gesundheit</h2>
     <p data-i18n-html="help.p6">Die Liste markiert <strong>wiederverwendete</strong> Passwörter, <strong>kurze</strong> (unter 12 Zeichen) und <strong>vorhersagbare</strong>: Wiederholungen, Zeichen- und Tastaturfolgen, Jahreszahlen, häufige Wörter (auch als <code>P4ssw0rt</code>), nur Ziffern. Dieselbe Prüfung steht beim Eintippen neben dem Balken. Sie ist eine <strong>Schätzung</strong>, kein Knack-Test: Sie erkennt typische Muster, aber nicht, ob ein Passwort zu dir passt (Name, Geburtstag, Haustier). Wirklich stark ist ein Passwort aus dem Generator. Für die Tresor-Passphrase fragt die App bei einem vorhersagbaren Muster nach, bevor sie sie annimmt. Das Alter wird bewusst nicht markiert: Ein starkes Zufallspasswort wird mit der Zeit nicht schwächer, und Zwangsrotation ist ein Anti-Muster (NIST SP 800-63B, BSI) — ein Passwort wechselt man, wenn es geleakt sein könnte, nicht nach Kalender. Erlaubt ein Dienst kein längeres Passwort, schaltet das Häkchen „Dienst erlaubt kein längeres Passwort“ im Eintrag die „kurz“-Markierung ab — „vorhersagbar“ nur bei einer reinen Ziffern-PIN, eine Folge wie <code>123456</code> bleibt markiert. Alles wird lokal berechnet — es gibt keine Abfrage von Leak-Datenbanken, denn die App hat kein Netz.</p>
 
     <h2 data-i18n="help.hTrash">Papierkorb</h2>
     <p data-i18n-html="help.pTrash">Gelöschte Einträge landen für <strong>30 Tage</strong> im Papierkorb — das Symbol rechts neben dem <strong>+</strong> in der Suchzeile, die Zahl daneben sagt, wie viel drin ist. Dort stehen nur <strong>Titel, Typ und Löschdatum</strong>: kein Aufdecken, kein Kopieren. Wer den Inhalt braucht, stellt den Eintrag erst wieder her — dann ist er vollständig zurück, mit Passwort, Zusatzfeldern und Kategorie. <strong>Der Papierkorb fasst 200 Einträge</strong>; ist er voll, vernichtet die nächste Löschung die älteste sofort und endgültig, und die Rückfrage sagt dir, welche das ist. <strong>Ehrlich dazu:</strong> Solange ein Eintrag im Papierkorb liegt, steht er auch in jedem Backup dieses Geräts. Wer etwas sofort loswerden will, nimmt „Endgültig löschen“ oder „Papierkorb leeren“ — das ist nicht umkehrbar. Nach 30 Tagen räumt die App beim nächsten Entsperren selbst auf; danach bleibt bis ein Jahr nach dem Löschen nur die Löschmarke für den Abgleich. <strong>Der Papierkorb ist gerätelokal</strong> (seit dem Audit im September 2026): eine Löschung wandert beim Zusammenführen auf deine anderen Geräte, der <em>Inhalt</em> nicht. Wiederherstellen kannst du also nur auf dem Gerät, auf dem du gelöscht hast. Das ist Absicht — sonst könnte eine untergeschobene Sicherungsdatei deinen ganzen Papierkorb verdrängen. <strong>Ein Gerät mit Version 1.4 oder älter</strong> leert den Papierkorb beim Zusammenführen: die Einträge bleiben gelöscht, sie tauchen nie wieder auf.</p>
-    <p data-i18n-html="help.pSel"><strong>Mehrere Einträge auf einmal:</strong> Das Symbol <strong>☑</strong> neben dem <strong>+</strong> schaltet die Mehrfachauswahl ein — jede Zeile bekommt ein Kästchen, ein Tipp auf die Zeile wählt sie. Die Leiste unten legt die gewählten Einträge in den Papierkorb (mit einem gemeinsamen „Rückgängig“), gibt ihnen eine Kategorie (vorhandene stehen gleich zur Auswahl, eine neue einfach eintippen) oder markiert sie als Favorit. „Alle“ nimmt nur, was gerade zu sehen ist — Suche und Kategorie-Chips wirken also weiter. Höchstens 200 Einträge auf einmal in den Papierkorb, mehr fasst er nicht. Sperren, Tab-Wechsel oder „Abbrechen“ beenden die Auswahl.</p>
+    <p data-i18n-html="help.pSel"><strong>Mehrere Einträge auf einmal:</strong> Das Symbol <span class="sym-sel" aria-hidden="true"></span> neben dem <strong>+</strong> schaltet die Mehrfachauswahl ein — jede Zeile bekommt ein Kästchen, ein Tipp auf die Zeile wählt sie. Die Leiste unten legt die gewählten Einträge in den Papierkorb (mit einem gemeinsamen „Rückgängig“), gibt ihnen eine Kategorie (vorhandene stehen gleich zur Auswahl, eine neue einfach eintippen) oder markiert sie als Favorit. „Alle“ nimmt nur, was gerade zu sehen ist — Suche und Kategorie-Chips wirken also weiter. Höchstens 200 Einträge auf einmal in den Papierkorb, mehr fasst er nicht. Sperren, Tab-Wechsel oder „Abbrechen“ beenden die Auswahl.</p>
 
     <h2 data-i18n="help.h7">Backup &amp; Sync</h2>
     <ul data-i18n-html="help.l7">
@@ -837,16 +867,16 @@ html.desk .no-desk{display:none;}
 
     <h2 data-i18n="help.h8">Umzug aus Google, Apple, Firefox, Proton Pass, KeePassXC, Bitwarden und anderen</h2>
     <ul data-i18n-html="help.l8">
-      <li><strong>Proton Pass (empfohlen: PGP):</strong> Im Web-Client oder der Browser-Erweiterung (die Mobil-Apps können nicht exportieren) Zahnrad → Exportieren → Format <strong>PGP-verschlüsselt</strong>, Passphrase vergeben. Das ZIP unverändert aufs Handy (Syncthing, USB) und in Alien Pass unter Sicherung → Proton-Export wählen. Die Passphrase wird nur zum Entschlüsseln gebraucht und nicht gespeichert.</li>
+      <li><strong>Proton Pass (empfohlen: PGP):</strong> Im Web-Client oder der Browser-Erweiterung (die Mobil-Apps können nicht exportieren) Zahnrad › Exportieren › Format <strong>PGP-verschlüsselt</strong>, Passphrase vergeben. Das ZIP unverändert aufs Handy (Syncthing, USB) und in Alien Pass unter Sicherung › Proton-Export wählen. Die Passphrase wird nur zum Entschlüsseln gebraucht und nicht gespeichert.</li>
       <li>Übernommen werden Logins (inkl. TOTP, weitere URLs und Extra-Felder in den Notizen), Notizen, Kreditkarten, Aliase, WLAN-Zugänge, Identitäten und SSH-Schlüssel (als Notiz). Proton-Tresore werden zu Kategorien, angepinnte Einträge zu Favoriten. Dateianhänge und der Papierkorb werden nicht übernommen.</li>
-      <li><strong>Google Passwortmanager / Chrome:</strong> In Chrome: Menü → Passwörter und Autofill → Google Passwortmanager → Einstellungen → Passwörter exportieren (oder auf passwords.google.com unter Einstellungen). Die CSV-Datei landet im Downloads-Ordner des Browsers.</li>
-      <li><strong>Apple Passwörter:</strong> Nur am Mac: Passwörter-App → Ablage → Alle Passwörter in eine Datei exportieren. Einmal-Codes (TOTP) kommen mit.</li>
-      <li><strong>Firefox:</strong> Adresse about:logins → Menü ⋯ → Passwörter exportieren. Firefox speichert keine Titel — der Hostname der Adresse wird zum Titel.</li>
-      <li><strong>KeePassXC:</strong> Datenbank → Export → CSV-Datei. Gruppen werden zu Kategorien.</li>
-      <li><strong>Bitwarden:</strong> Web-Tresor: Tools → Export → Format .csv (Erweiterung: Einstellungen → Tresor-Optionen → Tresor exportieren). Ordner werden zu Kategorien.</li>
-      <li><strong>LastPass:</strong> Web-Tresor → Erweiterte Optionen → Exportieren. Ordner werden zu Kategorien, sichere Notizen zu Notizen.</li>
-      <li><strong>1Password:</strong> Desktop-App → Datei → Exportieren (Windows: Menü ⋯ in der Seitenleiste → Exportieren) → Format CSV; enthält nur Logins. Das erste Tag wird zur Kategorie, Favoriten bleiben Favoriten.</li>
-      <li><strong>NordPass:</strong> Einstellungen (Zahnrad) → Import and Export → Export items. Ordner werden zu Kategorien; Karten und Identitäten werden nicht übernommen.</li>
+      <li><strong>Google Passwortmanager / Chrome:</strong> In Chrome: Menü › Passwörter und Autofill › Google Passwortmanager › Einstellungen › Passwörter exportieren (oder auf passwords.google.com unter Einstellungen). Die CSV-Datei landet im Downloads-Ordner des Browsers.</li>
+      <li><strong>Apple Passwörter:</strong> Nur am Mac: Passwörter-App › Ablage › Alle Passwörter in eine Datei exportieren. Einmal-Codes (TOTP) kommen mit.</li>
+      <li><strong>Firefox:</strong> Adresse about:logins › Drei-Punkte-Menü › Passwörter exportieren. Firefox speichert keine Titel — der Hostname der Adresse wird zum Titel.</li>
+      <li><strong>KeePassXC:</strong> Datenbank › Export › CSV-Datei. Gruppen werden zu Kategorien.</li>
+      <li><strong>Bitwarden:</strong> Web-Tresor: Tools › Export › Format .csv (Erweiterung: Einstellungen › Tresor-Optionen › Tresor exportieren). Ordner werden zu Kategorien.</li>
+      <li><strong>LastPass:</strong> Web-Tresor › Erweiterte Optionen › Exportieren. Ordner werden zu Kategorien, sichere Notizen zu Notizen.</li>
+      <li><strong>1Password:</strong> Desktop-App › Datei › Exportieren (Windows: Drei-Punkte-Menü in der Seitenleiste › Exportieren) › Format CSV; enthält nur Logins. Das erste Tag wird zur Kategorie, Favoriten bleiben Favoriten.</li>
+      <li><strong>NordPass:</strong> Einstellungen (Zahnrad) › Import and Export › Export items. Ordner werden zu Kategorien; Karten und Identitäten werden nicht übernommen.</li>
       <li><strong>Andere Manager:</strong> Jede CSV mit Spalten für Titel bzw. Name (oder URL) und Passwort wird gelesen; Nutzer, URL, Notizen, TOTP, Ordner und Favorit werden am Spaltennamen erkannt.</li>
       <li><strong>Steht „Sperren im Hintergrund“ auf „sofort“</strong>, sperrt die Android-App beim Öffnen des Datei-Pickers (am Desktop nicht: der Dateidialog zählt nicht als Hintergrund). Die gewählte Datei geht nicht verloren: Nach dem Entsperren läuft der Import mit genau dieser Datei weiter — bei einem .vault-Backup und dem PGP-Export mit der Passphrase-Abfrage.</li>
       <li><strong>CSV danach löschen</strong> — sie enthält alle Passwörter im Klartext. Der PGP-Export bleibt verschlüsselt und darf liegen bleiben.</li>
@@ -875,7 +905,7 @@ html.desk .no-desk{display:none;}
     <div class="combo hidden" id="dlg-combo">
       <div class="combo-row">
         <input id="dlg-input" class="hidden" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" data-enter="dialogOk" data-action="openCatMenu" data-arg="dlg-input" data-input="catInput">
-        <button id="dlg-cat-btn" class="btn sm ghost hidden" data-action="toggleCatMenu" data-arg="dlg-input" aria-label="Kategorien" data-i18n-aria="aria.cats"><span class="caret">▾</span></button>
+        <button id="dlg-cat-btn" class="btn sm ghost hidden" data-action="toggleCatMenu" data-arg="dlg-input" aria-label="Kategorien" data-i18n-aria="aria.cats"><span class="caret" aria-hidden="true"></span></button>
       </div>
       <div id="dlg-cat-menu" class="combo-menu hidden"></div>
     </div>
@@ -892,7 +922,7 @@ html.desk .no-desk{display:none;}
   <button class="btn ghost sm" data-action="selNone" data-i18n="sel.none">Keine</button>
   <button id="sel-trash" class="btn danger sm" data-action="selDelete" data-i18n="sel.trash">Papierkorb</button>
   <button id="sel-cat" class="btn sm" data-action="selCat" data-i18n="sel.cat">Kategorie…</button>
-  <button id="sel-fav" class="btn sm" data-action="selFav" data-arg="1">★ Favorit</button>
+  <button id="sel-fav" class="btn sm sym-star" data-action="selFav" data-arg="1">Favorit</button>
   <button class="btn ghost sm" data-action="selCancel" data-i18n="sel.cancel">Abbrechen</button>
 </div>
 <div id="toast" class="toast hidden" role="status"><span id="toast-msg"></span><button id="toast-btn" class="toast-btn hidden" data-action="toastAction"></button></div>

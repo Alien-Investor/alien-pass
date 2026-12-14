@@ -4,8 +4,127 @@
 //   2) AndroidManifest: INTERNET-Permission ENTFERNEN (App kann nachweisbar nicht funken)
 //   3) MainActivity: FLAG_SECURE (kein Screenshot/Recording, keine Recents-Vorschau) + WebView vom Android-Autofill-Framework
 //      ausgenommen (v1.12: fremde Autofill-Dienste wie ein anderer Passwort-Manager sehen die Passphrase-Felder sonst und bieten
-//      an, sie zu speichern; autocomplete="off" im HTML hält das nicht auf)
+//      an, sie zu speichern; autocomplete="off" im HTML hält das nicht auf); seit v1.25 meldet sie die uhrfeste Wegzeit (onStop → onStart,
+//      elapsedRealtime) als Fensterereignis 'aiaway' an app.js
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { inflateRawSync, crc32 } from 'node:zlib';
+import { createHash } from 'node:crypto';
+
+// ── Prüfmodi der Endkontrolle (v1.25, Release-Audit run-14, Querfund #10 aus Ausgaben-Tracker run-3) ──────────────────────────────────────────────────────
+// build-apk.sh (gepinnte Kopie dieser Datei, node per Hash gepinnt, env -i) und make-release.sh (Fassung AUS DEM TAG) lesen die APK NUR hierüber, nie mit unzip:
+// Info-ZIP (Debian, UNICODE_SUPPORT) nimmt beim Auflisten, Entpacken und bei Mustern den UTF-8-Namen aus dem Zusatzfeld 0x7075, Android/libziparchive, aapt
+// und apksigner den Rohnamen — eine präparierte APK zeigte der Endkontrolle das Original-classes.dex, dem Gerät ein anderes (gemessen run-14 zip/tausch.zip).
+// Mit einem Schalter --… läuft nur der Prüfmodus und endet; ohne Schalter die Härtung wie bisher (build-apk.sh: `node patch-hardening.mjs`).
+// readZip wortgleich Ausgaben-Tracker v2.0 apk/patch-hardening.mjs (AUDIT-INVARIANTEN run-3 #3) — Ablehnregeln: kein Zusatzfeld und kein Kommentar im Central
+// Directory, Local Header = CD (Name, Methode, Flags, CRC, Größen), Flags nur Bit 11, Methode 0/8, kein ZIP64 und nicht mehrteilig, Namen [A-Za-z0-9._-/] ohne
+// //, ./, ../, führenden / und Ordner-Einträge, keine doppelten Namen, lückenlos in CD-Reihenfolge ab 0 bis zum Signing Block, Länge, CRC und Deflate-Verbrauch
+// jedes Eintrags. Zusätzlich hier: das lokale Zusatzfeld darf nur Null-Füllung (Ausrichtung) tragen — die v1.24 hat lokal nur Nullen (213×), kein Leser kann dort
+// dann einen anderen Namen finden. Gemessen 13.12.2026: die veröffentlichte v1.24 besteht unverändert (519 Einträge).
+function readZip(apk) {
+  const b = readFileSync(apk), e = b.length - 22, bad = (m) => { throw new Error(`ZIP-Aufbau: ${m}`); };
+  if (e < 0 || b.readUInt32LE(e) !== 0x06054b50 || b.readUInt16LE(e + 20) !== 0) bad('EOCD nicht am Dateiende');
+  const n = b.readUInt16LE(e + 10), cdSize = b.readUInt32LE(e + 12), cdOff = b.readUInt32LE(e + 16);
+  if (b.readUInt16LE(e + 4) || b.readUInt16LE(e + 6) || b.readUInt16LE(e + 8) !== n || n === 0xffff || cdOff === 0xffffffff) bad('mehrteilig/ZIP64');
+  if (cdOff + cdSize !== e) bad('Central Directory endet nicht an der EOCD');
+  let dataEnd = cdOff;   // Ende der Einträge = Beginn des Signing Blocks (falls vorhanden), sonst des Central Directory
+  if (cdOff >= 32 && b.toString('latin1', cdOff - 16, cdOff) === 'APK Sig Block 42') {
+    const sz = Number(b.readBigUInt64LE(cdOff - 24)); dataEnd = cdOff - sz - 8;
+    if (dataEnd < 0 || Number(b.readBigUInt64LE(dataEnd)) !== sz) bad('Kopf des Signing Blocks');
+  }
+  const entries = [], seen = new Set();
+  let p = cdOff, next = 0;
+  for (let i = 0; i < n; i++) {
+    if (p + 46 > e || b.readUInt32LE(p) !== 0x02014b50) bad(`Central-Directory-Eintrag ${i}`);
+    const flags = b.readUInt16LE(p + 8), meth = b.readUInt16LE(p + 10), crc = b.readUInt32LE(p + 16), csz = b.readUInt32LE(p + 20), usz = b.readUInt32LE(p + 24);
+    const nl = b.readUInt16LE(p + 28), xl = b.readUInt16LE(p + 30), cl = b.readUInt16LE(p + 32), lho = b.readUInt32LE(p + 42);
+    const name = b.toString('latin1', p + 46, p + 46 + nl);
+    if (xl || cl) bad(`Zusatzfeld/Kommentar im Central Directory (${name})`);
+    if (flags & ~0x0800) bad(`Flags ${flags} (${name}; verschlüsselt, Data Descriptor …)`);   // nur Bit 11 (UTF-8-Name) erlaubt — Namen sind ohnehin ASCII
+    if (meth !== 0 && meth !== 8) bad(`Methode ${meth} (${name})`);
+    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(name) || /(^|\/)\.{1,2}(\/|$)/.test(name)) bad(`Eintragsname nicht eindeutig lesbar oder Ordner-Eintrag (${JSON.stringify(name)})`);
+    const key = name.replace(/\/$/, '');
+    if (seen.has(key)) bad(`Eintragsname doppelt (${name})`);
+    seen.add(key);
+    if (lho + 30 > cdOff || b.readUInt32LE(lho) !== 0x04034b50) bad(`Local Header (${name})`);
+    const lnl = b.readUInt16LE(lho + 26), lxl = b.readUInt16LE(lho + 28), start = lho + 30 + lnl + lxl;
+    if (b.toString('latin1', lho + 30, lho + 30 + lnl) !== name || b.readUInt16LE(lho + 8) !== meth || b.readUInt16LE(lho + 6) !== flags
+      || b.readUInt32LE(lho + 14) !== crc || b.readUInt32LE(lho + 18) !== csz || b.readUInt32LE(lho + 22) !== usz) bad(`Local Header ≠ Central Directory (${name})`);
+    if (b.subarray(lho + 30 + lnl, start).some((x) => x !== 0)) bad(`lokales Zusatzfeld ist nicht nur Null-Füllung (${name})`);
+    if (lho !== next) bad(`Eintrag nicht lückenlos in CD-Reihenfolge (${name})`);
+    next = start + csz;
+    if (next > dataEnd) bad(`Daten im Signing Block oder Central Directory (${name})`);
+    entries.push({ name, meth, crc, csz, usz, start });
+    p += 46 + nl;
+  }
+  if (p !== cdOff + cdSize) bad('Länge des Central Directory');
+  if (next !== dataEnd) bad('Lücke zwischen dem letzten Eintrag und dem Signing Block');
+  const data = (en) => {
+    const raw = b.subarray(en.start, en.start + en.csz);
+    let out = raw;
+    if (en.meth === 8) { const r = inflateRawSync(raw, { info: true }); out = r.buffer;
+      if (r.engine.bytesWritten !== en.csz) throw new Error(`ZIP-Aufbau: Deflate-Strom von ${en.name} verbraucht nicht genau ${en.csz} Bytes`); }
+    if (out.length !== en.usz || (crc32(out) >>> 0) !== en.crc) throw new Error(`ZIP-Aufbau: Inhalt von ${en.name} (Länge/CRC)`);
+    return out;
+  };
+  const inhalt = entries.map((en) => data(en));   // JEDEN Eintrag sofort prüfen (Länge, CRC, Deflate-Verbrauch), nicht erst beim Lesen
+  return { names: entries.map((x) => x.name), get: (name) => { const i = entries.findIndex((x) => x.name === name); return i < 0 ? null : inhalt[i]; } };
+}
+// APK Signing Block (v1.25, run-14 A18/A19, Vorlage Tracker sigBlockIds / Notes sig_block): IDs der Paare in Dateireihenfolge, „kein“ ohne Block. Längen und Ende
+// müssen aufgehen; die Füllung (0x42726577) trägt nur Nullen und rundet den Block auf ein Vielfaches von 4096 (v1.24: 8192 B, 2280 B Nullen) — sonst Abbruch.
+function sigBlock(apk) {
+  const b = readFileSync(apk), e = b.length - 22;
+  if (e < 0 || b.readUInt32LE(e) !== 0x06054b50 || b.readUInt16LE(e + 20) !== 0) throw new Error('EOCD nicht am Dateiende');
+  const cd = b.readUInt32LE(e + 16);
+  if (cd > e) throw new Error('Central Directory hinter der EOCD');
+  if (cd < 32 || b.toString('latin1', cd - 16, cd) !== 'APK Sig Block 42') return ['kein'];
+  const sz = Number(b.readBigUInt64LE(cd - 24)), st = cd - sz - 8;
+  if (st < 0 || Number(b.readBigUInt64LE(st)) !== sz) throw new Error('Kopf des Signing Blocks');
+  const ids = [];
+  let p = st + 8;
+  while (p < cd - 24) {
+    const len = Number(b.readBigUInt64LE(p));
+    if (len < 4 || p + 8 + len > cd - 24) throw new Error('Paar im Signing Block');
+    const id = b.readUInt32LE(p + 8).toString(16).padStart(8, '0');
+    if (id === '42726577' && (b.subarray(p + 12, p + 8 + len).some((x) => x !== 0) || (sz + 8) % 4096 !== 0)) throw new Error('Füllung des Signing Blocks nicht nur Nullen bzw. nicht auf 4096 gerundet');
+    ids.push(id); p += 8 + len;
+  }
+  if (p !== cd - 24) throw new Error('Ende des Signing Blocks');
+  return ids;
+}
+// Manifest als aapt2-Baum (v1.25, run-14 A7/A14, wortgleich Tracker MAN_LINE / Privat-Projekt apk-check.mjs manifest): jede Zeile streng nach Grammatik — aapt2 gibt
+// Zeilenumbrüche in Attribut-Strings roh aus, ein String hätte sonst folgende Attribute oder Kind-Elemente „vorspielen“ können; gequotete Werte müssen ihrem
+// Raw-Teil gleichen. versionCode/versionName je genau einmal, gleich VERSION, dann maskiert (der Pin in build-apk.sh gilt über Versionen hinweg).
+const MAN_LINE = [/^ *N: [a-z]+=http:\/\/schemas\.android\.com\/apk\/res\/android( \(line=\d+\))?$/, /^ *E: [a-z][a-z-]* \(line=\d+\)$/,
+  /^ *A: [A-Za-z][A-Za-z0-9:\/._-]*(\(0x[0-9a-f]{8}\))?=(?:"([^"\x00-\x1f]*)" \(Raw: "\2"\)|[^\s"]+)$/];
+function manifestMaske(text, vc, vn) {
+  const zeilen = text.split('\n').filter((l) => l !== ''), bad = zeilen.filter((l) => !MAN_LINE.some((r) => r.test(l)));
+  if (bad.length) throw new Error(`Manifest-Zeile außerhalb der Grammatik: ${JSON.stringify(bad[0].slice(0, 160))}`);
+  const VCR = /^( *A: http:\/\/schemas\.android\.com\/apk\/res\/android:versionCode\(0x0101021b\)=)(.*)$/, VNR = /^( *A: http:\/\/schemas\.android\.com\/apk\/res\/android:versionName\(0x0101021c\)=)(.*)$/;
+  const c = zeilen.filter((l) => VCR.test(l)), v = zeilen.filter((l) => VNR.test(l));
+  if (c.length !== 1 || v.length !== 1 || c[0].replace(VCR, '$2') !== String(vc) || v[0].replace(VNR, '$2') !== `"${vn}" (Raw: "${vn}")`) throw new Error(`versionCode/versionName ≠ VERSION (${vn}/${vc})`);
+  return zeilen.map((l) => l.replace(VCR, '$1VC').replace(VNR, '$1VN')).join('\n');
+}
+const MODUS = process.argv[2] || '';
+if (MODUS.startsWith('--')) {
+  const a = process.argv.slice(3), leer = (d) => { if (!existsSync(d) || readdirSync(d).length) throw new Error(`Zielordner fehlt oder ist nicht leer: ${d}`); };
+  try {
+    if (MODUS === '--zip-liste' && a.length === 1) process.stdout.write(readZip(a[0]).names.join('\n') + '\n');
+    else if (MODUS === '--zip-summen' && a.length === 1) {   // „sha256  Name“ je Eintrag, nach Namen sortiert (Bytefolge wie LC_ALL=C sort)
+      const z = readZip(a[0]);
+      process.stdout.write([...z.names].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)).map((nm) => createHash('sha256').update(z.get(nm)).digest('hex') + '  ' + nm).join('\n') + '\n');
+    } else if (MODUS === '--zip-cat' && a.length === 2) {
+      const d = readZip(a[0]).get(a[1]); if (!d) throw new Error(`Eintrag fehlt: ${a[1]}`); process.stdout.write(d);
+    } else if ((MODUS === '--zip-dex' || MODUS === '--zip-assets') && a.length === 2) {   // dex der Wurzel bzw. alles unter assets/ in einen leeren Ordner
+      const z = readZip(a[0]), re = MODUS === '--zip-dex' ? /^classes\d*\.dex$/ : /^assets\//, out = [];
+      leer(a[1]);
+      for (const nm of z.names.filter((x) => re.test(x))) { const f = a[1] + '/' + nm; mkdirSync(f.slice(0, f.lastIndexOf('/')), { recursive: true }); writeFileSync(f, z.get(nm), { flag: 'wx' }); out.push(nm); }
+      process.stdout.write(out.sort().join('\n') + (out.length ? '\n' : ''));
+    } else if (MODUS === '--sig-block' && a.length === 1) { readZip(a[0]); process.stdout.write(sigBlock(a[0]).join('\n') + '\n'); }
+    else if (MODUS === '--manifest' && a.length === 2) process.stdout.write(manifestMaske(readFileSync(0, 'utf8'), a[0], a[1]) + '\n');
+    else throw new Error(`unbekannter Prüfmodus oder falsche Argumente: ${process.argv.slice(2).join(' ')}`);
+  } catch (err) { process.stderr.write(`FEHLER: ${err.message}\n`); process.exit(1); }
+  process.exit(0);
+}
 
 const MANIFEST = 'android/app/src/main/AndroidManifest.xml';
 let m = readFileSync(MANIFEST, 'utf8');
@@ -43,6 +162,13 @@ if (!/android:allowBackup="false"/.test(m) || /android\.permission\.INTERNET/.te
   console.error('FEHLER: Manifest-Härtung unvollständig (allowBackup!=false, INTERNET vorhanden, dataExtractionRules oder USE_BIOMETRIC fehlen) — Build abgebrochen!');
   process.exit(1);
 }
+// Datensicherungs-Regeln INHALTLICH (v1.25, run-14 A14, wortgleich Alien Notes v1.15 RULES_PIN): bis v1.24 prüfte keine Schicht den Inhalt der geschriebenen Datei
+// (build-apk.sh: zwei root-Zeilen), ein <include domain="root"/> statt <exclude> bestand (Probe run-14 manifest/probe-manifest). Zweitkopie als JSON-String, kein
+// <include, je fünf exclude in cloud-backup UND device-transfer. Am Bytecode bindet build-apk.sh den Baum der referenzierten Ressource (PIN_RULES).
+const RULES_PIN = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Alien Pass: nichts sichern — weder Cloud-Backup noch Geraet-zu-Geraet-Transfer (auch nicht verschluesselt). -->\n<data-extraction-rules>\n    <cloud-backup disableIfNoEncryptionCapabilities=\"true\">\n        <exclude domain=\"root\"/><exclude domain=\"file\"/><exclude domain=\"database\"/><exclude domain=\"sharedpref\"/><exclude domain=\"external\"/>\n    </cloud-backup>\n    <device-transfer>\n        <exclude domain=\"root\"/><exclude domain=\"file\"/><exclude domain=\"database\"/><exclude domain=\"sharedpref\"/><exclude domain=\"external\"/>\n    </device-transfer>\n</data-extraction-rules>\n";
+{ const r = readFileSync(XML_DIR + '/data_extraction_rules.xml', 'utf8');
+  if (r !== RULES_PIN || /<include\b/i.test(r) || (r.match(/<exclude domain="(root|file|database|sharedpref|external)"\/>/g) || []).length !== 10) {
+    console.error('FEHLER: Datensicherungs-Regeln ≠ Zweitkopie (nur exclude, je fünf Bereiche in cloud-backup und device-transfer) — Build abgebrochen!'); process.exit(1); } }
 console.log(m !== before ? 'Manifest gehärtet (allowBackup=false, INTERNET entfernt, dataExtractionRules gesetzt, USE_BIOMETRIC).' : 'Manifest bereits gehärtet.');
 
 // 2) Gradle: androidx.biometric für BiometricPrompt (System-Dialog + Keystore-Bindung). Einzige zusätzliche Abhängigkeit, idempotent.
@@ -51,6 +177,20 @@ const BIO_DEP = '    implementation "androidx.biometric:biometric:1.1.0"   // Al
 let g = readFileSync(GRADLE, 'utf8');
 if (!g.includes('androidx.biometric:biometric')) { g = g.replace(/^dependencies \{\n/m, 'dependencies {\n' + BIO_DEP); writeFileSync(GRADLE, g); console.log('build.gradle: androidx.biometric ergänzt.'); }
 if (!readFileSync(GRADLE, 'utf8').includes('androidx.biometric:biometric:1.1.0')) { console.error('FEHLER: androidx.biometric fehlt in build.gradle — Build abgebrochen!'); process.exit(1); }
+// v1.25 (run-14 A18, wortgleich Alien Notes v1.15 Runde 3 H-1): AGP legt einen DEPENDENCY_INFO-Block (0x504b4453, Abhängigkeitsliste, mit Googles öffentlichem
+// Schlüssel verschlüsselt, nur für Google lesbar; in der v1.24: 3300 Byte) in den Signing Block der APK — Daten in der eigenen APK, die man selbst nicht prüfen
+// kann. Abgeschaltet per dependenciesInfo (Wortlaut der AGP-Doku), genau einmal und nur hier; build-apk.sh prüft am Signing Block der FERTIGEN APK, dass nur
+// v2 (+ Füllung) darin steht. Die Einträge der APK (PIN_EINTRAEGE) ändert das nicht.
+const DEPINFO = '    dependenciesInfo {\n        // Alien Pass: keine verschlüsselte Abhängigkeitsliste im Signing Block (patch-hardening.mjs)\n        includeInApk = false\n        includeInBundle = false\n    }\n';
+g = readFileSync(GRADLE, 'utf8');
+if (!g.includes(DEPINFO)) { g = g.replace(/^android \{\n/m, () => 'android {\n' + DEPINFO); writeFileSync(GRADLE, g); console.log('build.gradle: dependenciesInfo abgeschaltet.'); }
+{ const g2 = readFileSync(GRADLE, 'utf8'), TOK = /dependenciesInfo|includeInApk|includeInBundle/g, fremd = [];
+  const lauf = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = d + '/' + e.name;
+    if (e.isDirectory()) { if (e.name !== 'build' && e.name !== '.gradle') lauf(f); }
+    else if (/\.gradle(\.kts)?$|\.properties$/.test(e.name) && f !== GRADLE && TOK.test(readFileSync(f, 'utf8'))) fremd.push(f); TOK.lastIndex = 0; } };
+  lauf('android');
+  if (g2.split(DEPINFO).length !== 2 || (g2.match(TOK) || []).length !== 3 || (g2.match(/^android \{$/gm) || []).length !== 1 || fremd.length) {
+    console.error('FEHLER: dependenciesInfo nicht genau einmal abgeschaltet' + (fremd.length ? ' (auch in ' + fremd.join(', ') + ')' : '') + ' — Build abgebrochen!'); process.exit(1); } }
 
 //   4) SecureClip-Plugin: Zwischenablage nativ schreiben/leeren, Inhalt als „sensibel“ markiert (keine System-Vorschau, API 33+)
 const JAVA_DIR = 'android/app/src/main/java/org/alieninvestor/pass';
@@ -60,8 +200,10 @@ const MAIN_SRC = `package org.alieninvestor.pass;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowManager;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -105,6 +247,28 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= 26) {
             View webView = getBridge().getWebView();
             webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        }
+    }
+
+    // Uhrfeste Wegzeit (v1.25, Querfund Ausgaben-Tracker run-3 #5 / run-2 Q2): app.js maß die Zeit im Hintergrund nur mit Date.now — eine zurückgestellte
+    // Systemuhr hielt die App damit offen. Hier zählt die Zeit seit dem Gerätestart (elapsedRealtime: läuft im Tiefschlaf weiter, ohne Root nicht verstellbar);
+    // app.js sperrt, wenn die gemeldete Wegzeit länger als die Auto-Sperre ist. Nur eine Zahl, kein Inhalt; ohne Meldung (Desktop, Browser) gilt Date.now.
+    private long stoppedAt = 0L;
+
+    @Override
+    public void onStop() {
+        stoppedAt = SystemClock.elapsedRealtime();
+        super.onStop();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        Bridge b = getBridge();
+        if (stoppedAt > 0L && b != null) {
+            long away = Math.max(0L, SystemClock.elapsedRealtime() - stoppedAt);
+            stoppedAt = 0L;
+            b.triggerWindowJSEvent("aiaway", "{\\"ms\\":" + away + "}");
         }
     }
 }
@@ -212,16 +376,26 @@ public class BiometricPlugin extends Plugin {
     private static final int AUTH = BiometricManager.Authenticators.BIOMETRIC_STRONG;
 
     private File file() { return new File(getContext().getFilesDir(), FILE); }
+    /** Merker „Kanarie angelegt“ (v1.25, Querfund Privat-Projekt run-2 Runde 2): Fehlt die Kanarie, obwohl der Merker da ist, hat das System sie gelöscht
+     *  (Bildschirmsperre entfernt: keystore2 löscht dann alle an die Authentifizierung gebundenen Schlüssel) → gilt als ungültig, auch wenn der Fingerabdruck
+     *  gerade aus ist. Kanarien von ≤ v1.24 haben keinen Merker: status() trägt ihn im Gutfall nach (Slot und Kanarie dort nachweislich gültig). */
+    private File canaryFlag() { return new File(getContext().getFilesDir(), "alien-pass-bio-canary.flag"); }
+    private void flagCanary() throws Exception {
+        try (FileOutputStream out = new FileOutputStream(canaryFlag())) { out.write('1'); }
+    }
+    private void newCanary() throws Exception { canaryFlag().delete(); deleteKey(CANARY); createKey(CANARY); flagCanary(); }   // Merker zuerst (natives Review run-14 B2): Prozess-Ende dazwischen ist sonst falscher Alarm
 
-    /** Boot-Kennung, immer in der GCM-AAD des Slots (Audit run-8 #4): zuerst Settings.Global.BOOT_COUNT (API 24+, keine Berechtigung,
-     *  monoton, unabhängig von /proc und von der Uhr) als "b:<n>", ersatzweise /proc boot_id ("id:"), zuletzt die Boot-Zeit in Sekunden
-     *  ("t:", Toleranz beim Vergleich). Slots von v1.7 tragen "id:"/"t:" und melden nach dem Update einmal reboot → Neu-Bewaffnung nach der Passphrase. */
+    /** Boot-Kennung, immer in der GCM-AAD des Slots (Audit run-8 #4). Seit v1.25 (Querfund Privat-Projekt run-2 #4) zuerst die Kernel-Zufallszahl
+     *  /proc/sys/kernel/random/boot_id ("id:", je Boot neu, auch für root nicht schreibbar; SELinux proc_random ist für jede Domain lesbar), ersatzweise
+     *  Settings.Global.BOOT_COUNT ("b:<n>", API 24+), zuletzt die Boot-Zeit in Sekunden ("t:", Toleranz beim Vergleich). BOOT_COUNT allein ließ sich per adb
+     *  (settings put global boot_count, braucht nur die Geräte-PIN) auf den Wert vor dem Neustart zurückstellen, dann galt der Slot weiter. Slots ohne keep
+     *  von ≤ v1.24 tragen "b:" und melden nach dem Update einmal reboot → Neu-Bewaffnung nach der Passphrase; keep-Slots bleiben lesbar (AAD = gespeicherter Wert). */
     private String bootTag() {
-        try { int n = Settings.Global.getInt(getContext().getContentResolver(), Settings.Global.BOOT_COUNT); if (n > 0) return "b:" + n; } catch (Exception ignored) {}
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/sys/kernel/random/boot_id"))) {
             String s = r.readLine();
             if (s != null && s.trim().length() >= 8) return "id:" + s.trim();
         } catch (Exception ignored) {}
+        try { int n = Settings.Global.getInt(getContext().getContentResolver(), Settings.Global.BOOT_COUNT); if (n > 0) return "b:" + n; } catch (Exception ignored) {}
         return "t:" + ((System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 1000L);
     }
     private boolean sameBoot(String stored) {
@@ -250,17 +424,19 @@ public class BiometricPlugin extends Plugin {
         try { file().delete(); } catch (Exception ignored) {}
         deleteKey(ALIAS);
     }
-    /** Slot UND Kanarie verwerfen: bewusstes Deaktivieren, ungültige Registrierung. */
-    private void wipeAll() { wipe(); deleteKey(CANARY); }
+    /** Slot, Kanarie UND Merker verwerfen: ungültige Registrierung, vom System gelöschte Schlüssel, vollständiger Neuanfang (forget). Bewusstes Deaktivieren
+     *  behält die Kanarie (v1.25, Querfund Privat-Projekt run-2 #5). */
+    private void wipeAll() { wipe(); deleteKey(CANARY); try { canaryFlag().delete(); } catch (Exception ignored) {} }
     private static void deleteKey(String alias) {
         try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); if (ks.containsAlias(alias)) ks.deleteEntry(alias); } catch (Exception ignored) {}
     }
-    /** ok | invalidated (seit dem Anlegen wurde ein Fingerabdruck registriert) | missing | error (Keystore vorübergehend) */
-    private static String canaryState() {
+    /** ok | invalidated (seit dem Anlegen wurde ein Fingerabdruck registriert, oder die Kanarie fehlt trotz Merker: vom System gelöscht) | missing
+     *  (nie angelegt; oder ohne Merker, also von ≤ v1.24, nicht mehr da) | error (Keystore vorübergehend) */
+    private String canaryState() {
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
             SecretKey k = (SecretKey) ks.getKey(CANARY, null);
-            if (k == null) return "missing";
+            if (k == null) return canaryFlag().exists() ? "invalidated" : "missing";
             Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, k);   // nur init: prüft die Gültigkeit, braucht keinen Fingerabdruck
             return "ok";
         } catch (KeyPermanentlyInvalidatedException e) { return "invalidated"; }
@@ -325,16 +501,29 @@ public class BiometricPlugin extends Plugin {
         if (!keep && !sameBoot(st.optString("boot", null))) { wipe(); o.put("enabled", false); o.put("reason", "reboot"); call.resolve(o); return; }
         try { cipherFor(Cipher.DECRYPT_MODE, Base64.decode(st.getString("iv"), Base64.NO_WRAP)); }
         catch (KeyPermanentlyInvalidatedException e) { wipe(); o.put("enabled", false); o.put("reason", "invalidated"); call.resolve(o); return; }
-        catch (IllegalStateException e) { wipe(); o.put("enabled", false); o.put("reason", "none"); call.resolve(o); return; }   // Datei ohne Schlüssel
+        catch (IllegalStateException e) {   // Datei ohne Schlüssel. Fehlt auch die Kanarie, hat das System beide gelöscht (Bildschirmsperre entfernt): wie ein
+            // neuer Finger behandeln, mit Warnung (v1.25, Querfund Privat-Projekt run-2 #6; vorher still "none"). NUR die eigene Meldung "nokey" aus cipherFor —
+            // eine IllegalStateException des Keystore/GateKeeper bei kurzem Dienstausfall ist vorübergehend: nichts löschen (natives Review run-14 B3)
+            if (!"nokey".equals(e.getMessage())) { o.put("enabled", false); o.put("reason", "unavailable"); call.resolve(o); return; }
+            if ("missing".equals(canaryState())) { wipeAll(); o.put("enabled", false); o.put("reason", "invalidated"); call.resolve(o); return; }
+            wipe(); o.put("enabled", false); o.put("reason", "none"); call.resolve(o); return; }
         catch (Exception e) { o.put("enabled", false); o.put("reason", "unavailable"); call.resolve(o); return; }
-        // Übergang von ≤ v1.6 (Review v1.6.1 H2): Slot-Schlüssel gültig = seit dem Einrichten kein Finger registriert → eine jetzt angelegte
-        // Kanarie ist gleichwertig. Wer die App vor dem nächsten Neustart öffnet, muss nach dem Update nichts neu aktivieren.
-        if ("missing".equals(canaryState())) { try { createKey(CANARY); } catch (Exception ignored) {} }
+        // Slot-Schlüssel gültig = seit dem Einrichten kein Finger registriert. Fehlt die Kanarie (Übergang von ≤ v1.6, Review v1.6.1 H2), ist eine jetzt
+        // angelegte gleichwertig; fehlt nur ihr Merker (Kanarie von ≤ v1.24), wird er nachgetragen (v1.25) — erst dann gilt eine vom System gelöschte Kanarie als ungültig.
+        String cs = canaryState();
+        try { if ("missing".equals(cs)) newCanary(); else if ("ok".equals(cs) && !canaryFlag().exists()) flagCanary(); } catch (Exception ignored) {}
         o.put("enabled", true); o.put("reason", "ok"); o.put("keep", keep); call.resolve(o);
     }
 
+    /** Deaktivieren (Einstellungen, Passphrasenwechsel, verworfener Slot): nur der Slot. Die Kanarie samt Merker bleibt — ein danach registrierter Finger meldet
+     *  sich weiter, auch beim nächsten bewussten Aktivieren (v1.25, Querfund Privat-Projekt run-2 #5; vorher wipeAll). */
     @PluginMethod
-    public void disable(PluginCall call) { wipeAll(); call.resolve(); }
+    public void disable(PluginCall call) { wipe(); call.resolve(); }
+
+    /** Vollständiger Neuanfang (v1.25, Entscheidung Nutzer 13.12.2026): „Tresor auf diesem Gerät löschen“ und die Einrichtung ohne Tresor verwerfen Slot,
+     *  Kanarie und Merker. */
+    @PluginMethod
+    public void forget(PluginCall call) { wipeAll(); call.resolve(); }
 
     /** Frischen Keystore-Schlüssel anlegen, Fingerabdruck abfragen, Zufall verschlüsselt ablegen. Alter Slot wird vorher verworfen. */
     @PluginMethod
@@ -354,11 +543,15 @@ public class BiometricPlugin extends Plugin {
             // missing = Slot aus der Zeit vor der Kanarie (Update von ≤ v1.6) oder nie bewusst aktiviert: ebenfalls nichts einrichten,
             // aber eigener Code — kein Alarm „fremder Finger“, nur die Bitte, bewusst neu zu aktivieren (Alien-Pass-Besonderheit)
             if (!"ok".equals(cs)) { if ("error".equals(cs)) { call.reject("unavailable"); } else { wipeAll(); call.reject("missing".equals(cs) ? "nocanary" : "invalidated"); } return; }
+        } else if ("invalidated".equals(canaryState())) {
+            // Bewusstes Aktivieren (v1.25, Querfund Privat-Projekt run-2 #5): Die Kanarie überlebt das Deaktivieren; ist sie ungültig (oder trotz Merker weg), wurde
+            // seither ein Finger registriert. Einmal ablehnen, damit die Warnung erscheint; beim nächsten Versuch fehlen Kanarie und Merker, dann frisch anlegen.
+            wipeAll(); call.reject("invalidated"); return;
         }
         wipe();
         final Cipher c;
-        try { if (!rearm) { deleteKey(CANARY); createKey(CANARY); } createKey(); c = cipherFor(Cipher.ENCRYPT_MODE, null); }   // bewusstes Aktivieren: frische Kanarie
-        catch (Exception e) { wipeAll(); call.reject("error"); return; }
+        try { if (!rearm) newCanary(); createKey(); c = cipherFor(Cipher.ENCRYPT_MODE, null); }   // bewusstes Aktivieren: frische Kanarie samt Merker
+        catch (Exception e) { if (rearm) wipe(); else wipeAll(); call.reject("error"); return; }   // rearm: Kanarie + Merker behalten (natives Review run-14 B1, seit Privat-Projekt #5 wichtig)
         final byte[] sec = secret;
         final String boot = bootTag();
         final String ad = keep ? boot + "|keep" : boot;                           // ohne keep exakt wie bisher → Slots von ≤ v1.7 laufen unverändert weiter
@@ -386,7 +579,9 @@ public class BiometricPlugin extends Plugin {
         final byte[] ct; final Cipher c;
         try { ct = Base64.decode(st.getString("ct"), Base64.NO_WRAP); c = cipherFor(Cipher.DECRYPT_MODE, Base64.decode(st.getString("iv"), Base64.NO_WRAP)); }
         catch (KeyPermanentlyInvalidatedException e) { wipe(); call.reject("invalidated"); return; }
-        catch (Exception e) { wipe(); call.reject("error"); return; }
+        catch (IllegalStateException e) { if (!"nokey".equals(e.getMessage())) { call.reject("error"); return; }   // nur die eigene Meldung (B3), sonst vorübergehend
+            if ("missing".equals(canaryState())) { wipeAll(); call.reject("invalidated"); return; } wipe(); call.reject("none"); return; }   // Datei ohne Schlüssel (wie status(), v1.25 Privat-Projekt run-2 #6)
+        catch (Exception e) { call.reject("error"); return; }   // vorübergehend (Keystore beschäftigt): Slot BEHALTEN wie status() und JS-Regel N1 (v1.25, Querfund Tracker run-3 #3)
         final String boot = st.optString("boot", "");
         final String ad = keep ? boot + "|keep" : boot;
         prompt(call, c, cipher -> {
@@ -408,6 +603,10 @@ public class BiometricPlugin extends Plugin {
         final FragmentActivity act = getActivity();
         if (act == null) { if (wipeOnFail) wipe(); call.reject("error"); return; }
         act.runOnUiThread(() -> {
+            // v1.25 (Querfund Ausgaben-Tracker run-3 #2): androidx.biometric 1.1.0 kehrt in authenticate() STILL zurück, wenn der FragmentManager schon gestoppt
+            // ist (isStateSaved = mStateSaved || mStopped) — kein Rückruf, der Aufruf in JS bliebe für immer offen (Aktivieren/Entsperren hingen bis zum Neustart).
+            // Dieselbe Bedingung am selben Objekt, im selben Thread und Durchlauf vorher prüfen und ehrlich mit "cancel" antworten.
+            if (act.isFinishing() || act.getSupportFragmentManager().isStateSaved()) { if (wipeOnFail) wipe(); call.reject("cancel"); return; }
             try {
                 BiometricPrompt.PromptInfo.Builder pb = new BiometricPrompt.PromptInfo.Builder()
                     .setTitle(call.getString("title", "Alien Pass")).setNegativeButtonText(call.getString("negative", "Cancel"))
@@ -549,7 +748,8 @@ if (!jm.includes('FLAG_SECURE') || !jm.includes('registerPlugin(SecureClipPlugin
   || !jbc.includes('setConfirmationRequired(true)') || !jbc.includes('FEATURE_FINGERPRINT')
   // AAD wirklich ANGEWENDET (der private Helfer allein genügt nicht — Audit run-8 #5): beide Aufrufe in enroll() und unlock() zählen
   || (jbc.match(/aad\(cipher, ad\);/g) || []).length !== 2 || !jbc.includes('c.updateAAD(boot.getBytes(') || !jbc.includes('Settings.Global.BOOT_COUNT')
-  || !jbc.includes('canaryState()') || !/if \("invalidated"\.equals\(canaryState\(\)\)\) \{ wipeAll\(\); o\.put/.test(jbc) || (jbc.match(/"invalidated"\.equals\(canaryState\(\)\)/g) || []).length !== 2
+  // v1.25 (run-14, Querfund Privat-Projekt run-2 #5): drei Kanarien-Prüfungen — status(), unlock() und das bewusste Aktivieren in enroll()
+  || !jbc.includes('canaryState()') || !/if \("invalidated"\.equals\(canaryState\(\)\)\) \{ wipeAll\(\); o\.put/.test(jbc) || (jbc.match(/"invalidated"\.equals\(canaryState\(\)\)/g) || []).length !== 3
   || !jbc.includes('call.getBoolean("rearm", false)') || !jbc.includes('"nocanary"')
   // v1.8 „Fingerabdruck auch nach Neustart“: die Wahl kommt vom JS, steht im Slot und hängt in der AAD; der Neustart-Zweig gilt nur
   // ohne keep — und zwar in status() UND unlock(), darum beide Vorkommen zählen; Default false und der Rearm-Riegel sind gepinnt (run-8 #5)
@@ -571,7 +771,7 @@ if (!jm.includes('FLAG_SECURE') || !jm.includes('registerPlugin(SecureClipPlugin
 // navigator.clipboard ohne IS_SENSITIVE zurück), ein `// x<CR>`-Versteck und Reflection grün. Mit den Bytecode-Pins in build-apk.sh nachziehen.
 const GETSYS_SRC = "    @Override\n    public Object getSystemService(String name) {\n        if (\"autofill\".equals(name)) return null;   // Dienstname des AutofillManager (API 26+, Konstante ist nicht öffentlich)\n        return super.getSystemService(name);\n    }\n";
 const NEWINTENT_SRC = "    @Override\n    protected void onNewIntent(Intent intent) {\n        dropAutofillRestore(intent);\n        super.onNewIntent(intent);\n    }\n";
-const BOOTTAG_SRC = "    private String bootTag() {\n        try { int n = Settings.Global.getInt(getContext().getContentResolver(), Settings.Global.BOOT_COUNT); if (n > 0) return \"b:\" + n; } catch (Exception ignored) {}\n        try (BufferedReader r = new BufferedReader(new FileReader(\"/proc/sys/kernel/random/boot_id\"))) {\n            String s = r.readLine();\n            if (s != null && s.trim().length() >= 8) return \"id:\" + s.trim();\n        } catch (Exception ignored) {}\n        return \"t:\" + ((System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 1000L);\n    }\n";
+const BOOTTAG_SRC = "    private String bootTag() {\n        try (BufferedReader r = new BufferedReader(new FileReader(\"/proc/sys/kernel/random/boot_id\"))) {\n            String s = r.readLine();\n            if (s != null && s.trim().length() >= 8) return \"id:\" + s.trim();\n        } catch (Exception ignored) {}\n        try { int n = Settings.Global.getInt(getContext().getContentResolver(), Settings.Global.BOOT_COUNT); if (n > 0) return \"b:\" + n; } catch (Exception ignored) {}\n        return \"t:\" + ((System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 1000L);\n    }\n";
 const SAMEBOOT_SRC = "    private boolean sameBoot(String stored) {\n        if (stored == null || stored.length() < 3) return false;\n        String now = bootTag();\n        if (!stored.startsWith(\"t:\") || !now.startsWith(\"t:\")) return stored.equals(now);\n        try { return Math.abs(Long.parseLong(stored.substring(2)) - Long.parseLong(now.substring(2))) <= 120; }\n        catch (Exception e) { return false; }\n    }\n";
 const AAD_SRC = "    private static void aad(Cipher c, String boot) {\n        if (boot != null && !boot.isEmpty()) c.updateAAD(boot.getBytes(StandardCharsets.UTF_8));\n    }\n";
 const CLIPHEAD_SRC = "@CapacitorPlugin(name = \"SecureClip\")\npublic class SecureClipPlugin extends Plugin {\n";
@@ -580,18 +780,37 @@ const BIOHEAD_SRC = "@CapacitorPlugin(name = \"Biometric\")\npublic class Biomet
 // enroll() und unlock() ab der Kopfzeile (die @PluginMethod-Zeile davor prüft pm() unten). Bis dahin zählte die Selbstprüfung nur `!keep && !sameBoot(` 2×:
 // eine stets falsche Bedingung (`… && keep`) ließ einen Slot ohne keep den Neustart überleben, ein `&& !rearm` machte die Kanarie bei der Neu-Einrichtung
 // wirkungslos — grün in Selbstprüfung UND Endkontrolle (run-13 r2d r1/r1b/r2). Mit den Bytecode-Pins PIN_STATUS/PIN_ENROLL/PIN_UNLOCK in build-apk.sh nachziehen.
-const STATUS_SRC = "    public void status(PluginCall call) {\n        JSObject o = new JSObject();\n        // Neue Registrierung schlägt Neustart (Tresor-Audit run-5 #1): Kanarie VOR der Boot-Prüfung und auch ohne Slot-Datei prüfen\n        if (\"invalidated\".equals(canaryState())) { wipeAll(); o.put(\"enabled\", false); o.put(\"reason\", \"invalidated\"); call.resolve(o); return; }\n        JSONObject st = readState();\n        if (st == null) { o.put(\"enabled\", false); o.put(\"reason\", \"none\"); call.resolve(o); return; }\n        final boolean keep = st.optBoolean(\"keep\", false);   // v1.8: beim Aktivieren gewählt, in der AAD mitauthentisiert — der Neustart-Zwang entfällt nur dann\n        if (!keep && !sameBoot(st.optString(\"boot\", null))) { wipe(); o.put(\"enabled\", false); o.put(\"reason\", \"reboot\"); call.resolve(o); return; }\n        try { cipherFor(Cipher.DECRYPT_MODE, Base64.decode(st.getString(\"iv\"), Base64.NO_WRAP)); }\n        catch (KeyPermanentlyInvalidatedException e) { wipe(); o.put(\"enabled\", false); o.put(\"reason\", \"invalidated\"); call.resolve(o); return; }\n        catch (IllegalStateException e) { wipe(); o.put(\"enabled\", false); o.put(\"reason\", \"none\"); call.resolve(o); return; }   // Datei ohne Schlüssel\n        catch (Exception e) { o.put(\"enabled\", false); o.put(\"reason\", \"unavailable\"); call.resolve(o); return; }\n        // Übergang von ≤ v1.6 (Review v1.6.1 H2): Slot-Schlüssel gültig = seit dem Einrichten kein Finger registriert → eine jetzt angelegte\n        // Kanarie ist gleichwertig. Wer die App vor dem nächsten Neustart öffnet, muss nach dem Update nichts neu aktivieren.\n        if (\"missing\".equals(canaryState())) { try { createKey(CANARY); } catch (Exception ignored) {} }\n        o.put(\"enabled\", true); o.put(\"reason\", \"ok\"); o.put(\"keep\", keep); call.resolve(o);\n    }\n";
-const ENROLL_SRC = "    public void enroll(PluginCall call) {\n        byte[] secret;\n        try { secret = Base64.decode(call.getString(\"secret\", \"\"), Base64.NO_WRAP); } catch (Exception e) { secret = null; }\n        if (secret == null || secret.length != 32) { call.reject(\"invalid\"); return; }\n        if (!\"ok\".equals(availability())) { call.reject(\"unavailable\"); return; }\n        final boolean rearm = Boolean.TRUE.equals(call.getBoolean(\"rearm\", false));\n        // v1.8: „Fingerabdruck auch nach Neustart“ (Kästchen beim Aktivieren, ab Werk aus). Eine automatische Neu-Einrichtung nach dem\n        // Neustart gibt es nur für Slots OHNE keep — deshalb schließen sich rearm und keep aus.\n        final boolean keep = Boolean.TRUE.equals(call.getBoolean(\"keep\", false)) && !rearm;\n        if (rearm) {\n            // Automatische Neu-Einrichtung nach Neustart NUR mit gültiger Kanarie: sonst wurde seit dem bewussten Aktivieren ein\n            // Fingerabdruck registriert (oder es gab nie ein bewusstes Aktivieren) → der Nutzer muss es in den Einstellungen selbst tun.\n            String cs = canaryState();\n            // missing = Slot aus der Zeit vor der Kanarie (Update von ≤ v1.6) oder nie bewusst aktiviert: ebenfalls nichts einrichten,\n            // aber eigener Code — kein Alarm „fremder Finger“, nur die Bitte, bewusst neu zu aktivieren (Alien-Pass-Besonderheit)\n            if (!\"ok\".equals(cs)) { if (\"error\".equals(cs)) { call.reject(\"unavailable\"); } else { wipeAll(); call.reject(\"missing\".equals(cs) ? \"nocanary\" : \"invalidated\"); } return; }\n        }\n        wipe();\n        final Cipher c;\n        try { if (!rearm) { deleteKey(CANARY); createKey(CANARY); } createKey(); c = cipherFor(Cipher.ENCRYPT_MODE, null); }   // bewusstes Aktivieren: frische Kanarie\n        catch (Exception e) { wipeAll(); call.reject(\"error\"); return; }\n        final byte[] sec = secret;\n        final String boot = bootTag();\n        final String ad = keep ? boot + \"|keep\" : boot;                           // ohne keep exakt wie bisher → Slots von ≤ v1.7 laufen unverändert weiter\n        prompt(call, c, cipher -> {\n            aad(cipher, ad);                                                      // Boot-Kennung (+ keep-Wahl) mitauthentisiert (Audit run-3, v1.8)\n            byte[] ct = cipher.doFinal(sec); Arrays.fill(sec, (byte) 0);\n            JSONObject st = new JSONObject();\n            st.put(\"iv\", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP));\n            st.put(\"ct\", Base64.encodeToString(ct, Base64.NO_WRAP));\n            st.put(\"boot\", boot);\n            if (keep) st.put(\"keep\", true);\n            writeState(st);\n            return new JSObject();\n        }, true);\n    }\n";
-const UNLOCK_SRC = "    public void unlock(PluginCall call) {\n        if (\"invalidated\".equals(canaryState())) { wipeAll(); call.reject(\"invalidated\"); return; }   // Tresor-Audit run-5 #1\n        JSONObject st = readState();\n        if (st == null) { call.reject(\"none\"); return; }\n        final boolean keep = st.optBoolean(\"keep\", false);   // v1.8: nur ein mit keep angelegter Slot überlebt den Neustart\n        if (!keep && !sameBoot(st.optString(\"boot\", null))) { wipe(); call.reject(\"reboot\"); return; }\n        final byte[] ct; final Cipher c;\n        try { ct = Base64.decode(st.getString(\"ct\"), Base64.NO_WRAP); c = cipherFor(Cipher.DECRYPT_MODE, Base64.decode(st.getString(\"iv\"), Base64.NO_WRAP)); }\n        catch (KeyPermanentlyInvalidatedException e) { wipe(); call.reject(\"invalidated\"); return; }\n        catch (Exception e) { wipe(); call.reject(\"error\"); return; }\n        final String boot = st.optString(\"boot\", \"\");\n        final String ad = keep ? boot + \"|keep\" : boot;\n        prompt(call, c, cipher -> {\n            aad(cipher, ad);                                                      // gleiche AAD wie beim Anlegen; Klartext-Feld (boot ODER keep) manipuliert → GCM-Fehler\n            byte[] pt = cipher.doFinal(ct);\n            String s = Base64.encodeToString(pt, Base64.NO_WRAP); Arrays.fill(pt, (byte) 0);\n            JSObject o = new JSObject(); o.put(\"secret\", s); return o;\n        }, false);\n    }\n";
+const STATUS_SRC = "    public void status(PluginCall call) {\n        JSObject o = new JSObject();\n        // Neue Registrierung schlägt Neustart (Tresor-Audit run-5 #1): Kanarie VOR der Boot-Prüfung und auch ohne Slot-Datei prüfen\n        if (\"invalidated\".equals(canaryState())) { wipeAll(); o.put(\"enabled\", false); o.put(\"reason\", \"invalidated\"); call.resolve(o); return; }\n        JSONObject st = readState();\n        if (st == null) { o.put(\"enabled\", false); o.put(\"reason\", \"none\"); call.resolve(o); return; }\n        final boolean keep = st.optBoolean(\"keep\", false);   // v1.8: beim Aktivieren gewählt, in der AAD mitauthentisiert — der Neustart-Zwang entfällt nur dann\n        if (!keep && !sameBoot(st.optString(\"boot\", null))) { wipe(); o.put(\"enabled\", false); o.put(\"reason\", \"reboot\"); call.resolve(o); return; }\n        try { cipherFor(Cipher.DECRYPT_MODE, Base64.decode(st.getString(\"iv\"), Base64.NO_WRAP)); }\n        catch (KeyPermanentlyInvalidatedException e) { wipe(); o.put(\"enabled\", false); o.put(\"reason\", \"invalidated\"); call.resolve(o); return; }\n        catch (IllegalStateException e) {   // Datei ohne Schlüssel. Fehlt auch die Kanarie, hat das System beide gelöscht (Bildschirmsperre entfernt): wie ein\n            // neuer Finger behandeln, mit Warnung (v1.25, Querfund Privat-Projekt run-2 #6; vorher still \"none\"). NUR die eigene Meldung \"nokey\" aus cipherFor —\n            // eine IllegalStateException des Keystore/GateKeeper bei kurzem Dienstausfall ist vorübergehend: nichts löschen (natives Review run-14 B3)\n            if (!\"nokey\".equals(e.getMessage())) { o.put(\"enabled\", false); o.put(\"reason\", \"unavailable\"); call.resolve(o); return; }\n            if (\"missing\".equals(canaryState())) { wipeAll(); o.put(\"enabled\", false); o.put(\"reason\", \"invalidated\"); call.resolve(o); return; }\n            wipe(); o.put(\"enabled\", false); o.put(\"reason\", \"none\"); call.resolve(o); return; }\n        catch (Exception e) { o.put(\"enabled\", false); o.put(\"reason\", \"unavailable\"); call.resolve(o); return; }\n        // Slot-Schlüssel gültig = seit dem Einrichten kein Finger registriert. Fehlt die Kanarie (Übergang von ≤ v1.6, Review v1.6.1 H2), ist eine jetzt\n        // angelegte gleichwertig; fehlt nur ihr Merker (Kanarie von ≤ v1.24), wird er nachgetragen (v1.25) — erst dann gilt eine vom System gelöschte Kanarie als ungültig.\n        String cs = canaryState();\n        try { if (\"missing\".equals(cs)) newCanary(); else if (\"ok\".equals(cs) && !canaryFlag().exists()) flagCanary(); } catch (Exception ignored) {}\n        o.put(\"enabled\", true); o.put(\"reason\", \"ok\"); o.put(\"keep\", keep); call.resolve(o);\n    }\n";
+const ENROLL_SRC = "    public void enroll(PluginCall call) {\n        byte[] secret;\n        try { secret = Base64.decode(call.getString(\"secret\", \"\"), Base64.NO_WRAP); } catch (Exception e) { secret = null; }\n        if (secret == null || secret.length != 32) { call.reject(\"invalid\"); return; }\n        if (!\"ok\".equals(availability())) { call.reject(\"unavailable\"); return; }\n        final boolean rearm = Boolean.TRUE.equals(call.getBoolean(\"rearm\", false));\n        // v1.8: „Fingerabdruck auch nach Neustart“ (Kästchen beim Aktivieren, ab Werk aus). Eine automatische Neu-Einrichtung nach dem\n        // Neustart gibt es nur für Slots OHNE keep — deshalb schließen sich rearm und keep aus.\n        final boolean keep = Boolean.TRUE.equals(call.getBoolean(\"keep\", false)) && !rearm;\n        if (rearm) {\n            // Automatische Neu-Einrichtung nach Neustart NUR mit gültiger Kanarie: sonst wurde seit dem bewussten Aktivieren ein\n            // Fingerabdruck registriert (oder es gab nie ein bewusstes Aktivieren) → der Nutzer muss es in den Einstellungen selbst tun.\n            String cs = canaryState();\n            // missing = Slot aus der Zeit vor der Kanarie (Update von ≤ v1.6) oder nie bewusst aktiviert: ebenfalls nichts einrichten,\n            // aber eigener Code — kein Alarm „fremder Finger“, nur die Bitte, bewusst neu zu aktivieren (Alien-Pass-Besonderheit)\n            if (!\"ok\".equals(cs)) { if (\"error\".equals(cs)) { call.reject(\"unavailable\"); } else { wipeAll(); call.reject(\"missing\".equals(cs) ? \"nocanary\" : \"invalidated\"); } return; }\n        } else if (\"invalidated\".equals(canaryState())) {\n            // Bewusstes Aktivieren (v1.25, Querfund Privat-Projekt run-2 #5): Die Kanarie überlebt das Deaktivieren; ist sie ungültig (oder trotz Merker weg), wurde\n            // seither ein Finger registriert. Einmal ablehnen, damit die Warnung erscheint; beim nächsten Versuch fehlen Kanarie und Merker, dann frisch anlegen.\n            wipeAll(); call.reject(\"invalidated\"); return;\n        }\n        wipe();\n        final Cipher c;\n        try { if (!rearm) newCanary(); createKey(); c = cipherFor(Cipher.ENCRYPT_MODE, null); }   // bewusstes Aktivieren: frische Kanarie samt Merker\n        catch (Exception e) { if (rearm) wipe(); else wipeAll(); call.reject(\"error\"); return; }   // rearm: Kanarie + Merker behalten (natives Review run-14 B1, seit Privat-Projekt #5 wichtig)\n        final byte[] sec = secret;\n        final String boot = bootTag();\n        final String ad = keep ? boot + \"|keep\" : boot;                           // ohne keep exakt wie bisher → Slots von ≤ v1.7 laufen unverändert weiter\n        prompt(call, c, cipher -> {\n            aad(cipher, ad);                                                      // Boot-Kennung (+ keep-Wahl) mitauthentisiert (Audit run-3, v1.8)\n            byte[] ct = cipher.doFinal(sec); Arrays.fill(sec, (byte) 0);\n            JSONObject st = new JSONObject();\n            st.put(\"iv\", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP));\n            st.put(\"ct\", Base64.encodeToString(ct, Base64.NO_WRAP));\n            st.put(\"boot\", boot);\n            if (keep) st.put(\"keep\", true);\n            writeState(st);\n            return new JSObject();\n        }, true);\n    }\n";
+const UNLOCK_SRC = "    public void unlock(PluginCall call) {\n        if (\"invalidated\".equals(canaryState())) { wipeAll(); call.reject(\"invalidated\"); return; }   // Tresor-Audit run-5 #1\n        JSONObject st = readState();\n        if (st == null) { call.reject(\"none\"); return; }\n        final boolean keep = st.optBoolean(\"keep\", false);   // v1.8: nur ein mit keep angelegter Slot überlebt den Neustart\n        if (!keep && !sameBoot(st.optString(\"boot\", null))) { wipe(); call.reject(\"reboot\"); return; }\n        final byte[] ct; final Cipher c;\n        try { ct = Base64.decode(st.getString(\"ct\"), Base64.NO_WRAP); c = cipherFor(Cipher.DECRYPT_MODE, Base64.decode(st.getString(\"iv\"), Base64.NO_WRAP)); }\n        catch (KeyPermanentlyInvalidatedException e) { wipe(); call.reject(\"invalidated\"); return; }\n        catch (IllegalStateException e) { if (!\"nokey\".equals(e.getMessage())) { call.reject(\"error\"); return; }   // nur die eigene Meldung (B3), sonst vorübergehend\n            if (\"missing\".equals(canaryState())) { wipeAll(); call.reject(\"invalidated\"); return; } wipe(); call.reject(\"none\"); return; }   // Datei ohne Schlüssel (wie status(), v1.25 Privat-Projekt run-2 #6)\n        catch (Exception e) { call.reject(\"error\"); return; }   // vorübergehend (Keystore beschäftigt): Slot BEHALTEN wie status() und JS-Regel N1 (v1.25, Querfund Tracker run-3 #3)\n        final String boot = st.optString(\"boot\", \"\");\n        final String ad = keep ? boot + \"|keep\" : boot;\n        prompt(call, c, cipher -> {\n            aad(cipher, ad);                                                      // gleiche AAD wie beim Anlegen; Klartext-Feld (boot ODER keep) manipuliert → GCM-Fehler\n            byte[] pt = cipher.doFinal(ct);\n            String s = Base64.encodeToString(pt, Base64.NO_WRAP); Arrays.fill(pt, (byte) 0);\n            JSObject o = new JSObject(); o.put(\"secret\", s); return o;\n        }, false);\n    }\n";
 // v1.23 Nachprüfung nach Runde 2 (18.10.2026, Release-Audit run-13 nb-1, Nachweis run-13/w7): r2d-1 band, WIE status/enroll/unlock das Ergebnis der Kanarie
 // auswerten, aber nicht, WOHER es kommt. Ein canaryState(), das bei KeyPermanentlyInvalidatedException oder fehlender Kanarie "ok" liefert, schaltete die Kanarie
 // ab (Neu-Einrichtung nach dem Neustart trotz neu registriertem Finger, die "invalidated"-Zweige in status/unlock tot), ein wipe() ohne File.delete() ließ die
 // Slot-Datei liegen — grün in Selbstprüfung UND Endkontrolle (run-13 nb j01–j03, b01/b02/b09). Darum auch canaryState(), wipe(), wipeAll() und deleteKey() wörtlich
 // ab der Kopfzeile. Mit den Bytecode-Pins PIN_CANARY/PIN_WIPE/PIN_WIPEALL/PIN_DELKEY in build-apk.sh nachziehen.
-const CANARY_SRC = "    private static String canaryState() {\n        try {\n            KeyStore ks = KeyStore.getInstance(\"AndroidKeyStore\"); ks.load(null);\n            SecretKey k = (SecretKey) ks.getKey(CANARY, null);\n            if (k == null) return \"missing\";\n            Cipher.getInstance(\"AES/GCM/NoPadding\").init(Cipher.ENCRYPT_MODE, k);   // nur init: prüft die Gültigkeit, braucht keinen Fingerabdruck\n            return \"ok\";\n        } catch (KeyPermanentlyInvalidatedException e) { return \"invalidated\"; }\n        catch (Exception e) { return \"error\"; }\n    }\n";
+const CANARY_SRC = "    private String canaryState() {\n        try {\n            KeyStore ks = KeyStore.getInstance(\"AndroidKeyStore\"); ks.load(null);\n            SecretKey k = (SecretKey) ks.getKey(CANARY, null);\n            if (k == null) return canaryFlag().exists() ? \"invalidated\" : \"missing\";\n            Cipher.getInstance(\"AES/GCM/NoPadding\").init(Cipher.ENCRYPT_MODE, k);   // nur init: prüft die Gültigkeit, braucht keinen Fingerabdruck\n            return \"ok\";\n        } catch (KeyPermanentlyInvalidatedException e) { return \"invalidated\"; }\n        catch (Exception e) { return \"error\"; }\n    }\n";
 const WIPE_SRC = "    private void wipe() {\n        try { file().delete(); } catch (Exception ignored) {}\n        deleteKey(ALIAS);\n    }\n";
-const WIPEALL_SRC = "    private void wipeAll() { wipe(); deleteKey(CANARY); }\n";
+const WIPEALL_SRC = "    private void wipeAll() { wipe(); deleteKey(CANARY); try { canaryFlag().delete(); } catch (Exception ignored) {} }\n";
 const DELKEY_SRC = "    private static void deleteKey(String alias) {\n        try { KeyStore ks = KeyStore.getInstance(\"AndroidKeyStore\"); ks.load(null); if (ks.containsAlias(alias)) ks.deleteEntry(alias); } catch (Exception ignored) {}\n    }\n";
+// v1.25 (13.12.2026, Release-Audit run-14 Gruppe D, Messung run-14/mess-bio, Fix run-14/fix-bio): Querfunde Ausgaben-Tracker run-3 #2/#3/#5 und Privat-Projekt
+// run-2 #4/#5/#6 + Kanarien-Merker. Bis v1.24 blieben grün: ein authenticate() nach onStop (androidx kehrt still zurück, JS hing bis zum Neustart), unlock()
+// löschte den Slot bei jedem vorübergehenden Fehler, BOOT_COUNT vor boot_id (per adb zurückstellbar), disable() löschte die Kanarie (ein danach registrierter
+// Finger blieb beim nächsten Aktivieren unbemerkt; disable war weder als Quelltext noch im Bytecode gepinnt), vom System gelöschte Schlüssel meldeten „none“
+// statt „invalidated“, und die Wegzeit hing allein an der Systemuhr. Neu wörtlich: Merker der Kanarie, disable/forget, Riegel vor authenticate, Wegzeit in
+// MainActivity — mit den Bytecode-Pins PIN_CANFLAG/PIN_FLAGCANARY/PIN_NEWCANARY/PIN_DISABLE/PIN_FORGET/PIN_ONSTOP/PIN_ONSTART in build-apk.sh nachziehen.
+const CANFLAG_SRC = "    private File canaryFlag() { return new File(getContext().getFilesDir(), \"alien-pass-bio-canary.flag\"); }\n    private void flagCanary() throws Exception {\n        try (FileOutputStream out = new FileOutputStream(canaryFlag())) { out.write('1'); }\n    }\n    private void newCanary() throws Exception { canaryFlag().delete(); deleteKey(CANARY); createKey(CANARY); flagCanary(); }   // Merker zuerst (natives Review run-14 B2): Prozess-Ende dazwischen ist sonst falscher Alarm\n";
+const DISABLE_SRC = "    @PluginMethod\n    public void disable(PluginCall call) { wipe(); call.resolve(); }\n";
+const FORGET_SRC = "    @PluginMethod\n    public void forget(PluginCall call) { wipeAll(); call.resolve(); }\n";
+const RIEGEL_SRC = "        act.runOnUiThread(() -> {\n            // v1.25 (Querfund Ausgaben-Tracker run-3 #2): androidx.biometric 1.1.0 kehrt in authenticate() STILL zurück, wenn der FragmentManager schon gestoppt\n            // ist (isStateSaved = mStateSaved || mStopped) — kein Rückruf, der Aufruf in JS bliebe für immer offen (Aktivieren/Entsperren hingen bis zum Neustart).\n            // Dieselbe Bedingung am selben Objekt, im selben Thread und Durchlauf vorher prüfen und ehrlich mit \"cancel\" antworten.\n            if (act.isFinishing() || act.getSupportFragmentManager().isStateSaved()) { if (wipeOnFail) wipe(); call.reject(\"cancel\"); return; }\n            try {\n";
+const STOPPED_SRC = "    private long stoppedAt = 0L;\n";
+const ONSTOP_SRC = "    @Override\n    public void onStop() {\n        stoppedAt = SystemClock.elapsedRealtime();\n        super.onStop();\n    }\n";
+const ONSTART_SRC = "    @Override\n    public void onStart() {\n        super.onStart();\n        Bridge b = getBridge();\n        if (stoppedAt > 0L && b != null) {\n            long away = Math.max(0L, SystemClock.elapsedRealtime() - stoppedAt);\n            stoppedAt = 0L;\n            b.triggerWindowJSEvent(\"aiaway\", \"{\\\"ms\\\":\" + away + \"}\");\n        }\n    }\n";
+// b-3 (run-14 R1): availability() und prompt() samt Rückruf WÖRTLICH als zweite Kopie (erzeugt aus BIO_SRC, unabhängig davon geprüft). Vorher deckten nur die
+// Bytecode-Pins PIN_AVAIL/PIN_APPMETH sie — und `./build-apk.sh --pins` leitet alle Pins in einem Zug neu ab (ERROR_CANCELED als "error", Wipe ohne wipeOnFail,
+// LOCKOUT als "cancel", keine Activity als "cancel", Gesichtserkennung ohne Fingerabdruck-Pflicht bestanden die Selbstprüfung).
+const AVAIL_SRC = "    private String availability() {\n        if (Build.VERSION.SDK_INT < 23) return \"noHardware\";\n        // Fingerabdrucksensor vorausgesetzt (Audit run-3 #2): der Keystore-Schlüssel gilt zwar für jede starke Biometrie, aber ein reines\n        // Gesichtserkennungs-Gerät darf den „Fingerabdruck“-Slot nicht anlegen\n        if (!getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)) return \"noHardware\";\n        switch (BiometricManager.from(getContext()).canAuthenticate(AUTH)) {\n            case BiometricManager.BIOMETRIC_SUCCESS: return \"ok\";\n            case BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE: return \"noHardware\";\n            case BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED: return \"noneEnrolled\";\n            case BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED: return \"noStrong\";\n            default: return \"unavailable\";\n        }\n    }\n";
+const AUTH_SRC = "    private static final int AUTH = BiometricManager.Authenticators.BIOMETRIC_STRONG;\n";   // r2d-7: Wert der Konstante, wörtlich
+const PROMPTFN_SRC = "    private void prompt(final PluginCall call, final Cipher c, final Work work, final boolean wipeOnFail) {\n        final FragmentActivity act = getActivity();\n        if (act == null) { if (wipeOnFail) wipe(); call.reject(\"error\"); return; }\n        act.runOnUiThread(() -> {\n            // v1.25 (Querfund Ausgaben-Tracker run-3 #2): androidx.biometric 1.1.0 kehrt in authenticate() STILL zurück, wenn der FragmentManager schon gestoppt\n            // ist (isStateSaved = mStateSaved || mStopped) — kein Rückruf, der Aufruf in JS bliebe für immer offen (Aktivieren/Entsperren hingen bis zum Neustart).\n            // Dieselbe Bedingung am selben Objekt, im selben Thread und Durchlauf vorher prüfen und ehrlich mit \"cancel\" antworten.\n            if (act.isFinishing() || act.getSupportFragmentManager().isStateSaved()) { if (wipeOnFail) wipe(); call.reject(\"cancel\"); return; }\n            try {\n                BiometricPrompt.PromptInfo.Builder pb = new BiometricPrompt.PromptInfo.Builder()\n                    .setTitle(call.getString(\"title\", \"Alien Pass\")).setNegativeButtonText(call.getString(\"negative\", \"Cancel\"))\n                    .setAllowedAuthenticators(AUTH).setConfirmationRequired(true);   // passive Biometrie (Gesicht) braucht einen bewussten Tipp; Fingerabdruck unberührt (Audit run-3 #2)\n                String sub = call.getString(\"subtitle\", \"\");\n                if (sub != null && !sub.isEmpty()) pb.setSubtitle(sub);\n                BiometricPrompt bp = new BiometricPrompt(act, ContextCompat.getMainExecutor(act), new BiometricPrompt.AuthenticationCallback() {\n                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {\n                        try {\n                            Cipher cc = r.getCryptoObject() != null ? r.getCryptoObject().getCipher() : null;\n                            if (cc == null) throw new IllegalStateException(\"nocrypto\");\n                            call.resolve(work.run(cc));\n                        } catch (javax.crypto.AEADBadTagException e) { call.reject(\"tampered\"); }   // Klartext-Feld (boot/keep) der Slot-Datei verändert: nie „vorübergehend“, kein automatisches Wipe (Audit run-8 #16)\n                        catch (Exception e) { if (wipeOnFail) wipe(); call.reject(\"error\"); }\n                    }\n                    @Override public void onAuthenticationError(int code, CharSequence msg) {\n                        if (wipeOnFail) wipe();\n                        boolean cancel = code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED;\n                        boolean lockout = code == BiometricPrompt.ERROR_LOCKOUT || code == BiometricPrompt.ERROR_LOCKOUT_PERMANENT;\n                        call.reject(cancel ? \"cancel\" : lockout ? \"lockout\" : \"error\");\n                    }\n                    // onAuthenticationFailed: einzelner Fehlversuch — der Prompt bleibt offen, das System zählt und sperrt selbst\n                });\n                bp.authenticate(pb.build(), new BiometricPrompt.CryptoObject(c));\n            } catch (Exception e) { if (wipeOnFail) wipe(); call.reject(\"error\"); }\n        });\n    }\n";
 {
   const bad = [], cnt = (t, re) => (t.match(re) || []).length, all = [jm, jc, jb, jwr], jmc = noComments(jm);
   // Zeichenketteninhalt weg (auf dem Text ohne Kommentare): dort zählt nur noch Code — `String a = "aad(cipher, ad);";` erfüllte sonst die Zählung (d-4)
@@ -603,24 +822,36 @@ const DELKEY_SRC = "    private static void deleteKey(String alias) {\n        t
   const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]));
   const want = [MAIN, CLIP, BIO, WV].sort().join('\n');
   if (walk('android/app/src/main/java').sort().join('\n') !== want || walk('android/app/src/main').filter((f) => /\.(java|kts?)$/.test(f)).sort().join('\n') !== want) bad.push('Java-Dateien');
+  // v1.25 (run-14 A11, wortgleich Alien Notes v1.15 F2): Quellen NUR die vier Pass-Dateien — in ALLEN Quellordnern von app (src/<beliebig>, nicht nur src/main),
+  // in app/libs und im Modul capacitor-cordova-android-plugins (ohne dessen build/): kein weiteres .java/.kt/.jar/.aar/.so/.dex/.class/.aidl/C-Quelle, keine
+  // Symlinks (Gradle folgt ihnen, walk sähe nur einen Namen). Eine Hilfsklasse unter src/release/java (baut AGP für assembleRelease mit) oder eine .so unter
+  // src/main/jniLibs blieb vorher grün. build-apk.sh entfernt Capacitors Beispiel-Tests (src/test, src/androidTest) nach cap add. Gegenstück am Bytecode:
+  // Klassenliste, Erlaubnislisten über alle Klassen und APK-Einträge in build-apk.sh.
+  { const lauf = (d, aus = []) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = d + '/' + e.name;
+        if (aus.includes(p)) return []; if (e.isSymbolicLink()) return [p + ' (Symlink)']; return e.isDirectory() ? lauf(p, aus) : [p]; }) : []);
+    const code = /\.(java|kt|kts|jar|aar|so|dex|class|aidl|c|cc|cpp)$|\(Symlink\)$/, vier = [MAIN, CLIP, BIO, WV];
+    const ist = [...lauf('android/app/src'), ...lauf('android/app/libs'), ...lauf('android/capacitor-cordova-android-plugins', ['android/capacitor-cordova-android-plugins/build'])].filter((f) => code.test(f));
+    if (ist.sort().join('\n') !== [...vier].sort().join('\n')) bad.push('Quellen außerhalb der vier Java-Dateien: ' + (ist.filter((f) => !vier.includes(f)).slice(0, 3).join(', ') || 'eine fehlt')); }
   // d-3: Plugins nur über die zwei registerPlugin in onCreate (ONCREATE_SRC) — kein registerPluginInstance/registerPlugins/addPlugin*, keine dritte Plugin-Klasse
   if (cnt(jm, /registerPlugin\w*\s*\(/g) !== 2 || [jc, jb, jwr].some((t) => /registerPlugin\w*\s*\(/.test(t)) || all.some((t) => /addPlugin|NativePlugin|PluginHandle/.test(t))) bad.push('Plugin-Registrierung');
   if ([jc, jb].some((t) => cnt(t, /@CapacitorPlugin\b/g) !== 1 || cnt(t, /\bextends\s+Plugin\b/g) !== 1) || /@CapacitorPlugin\b|\bextends\s+Plugin\b/.test(jm + jwr)) bad.push('Plugin-Klassen');
-  // d-6: Plugin-Name und Klassenkopf wörtlich (app.js sucht CAP.Plugins.SecureClip/Biometric), @PluginMethod genau an write/clear bzw. den fünf Biometric-Methoden
+  // d-6: Plugin-Name und Klassenkopf wörtlich (app.js sucht CAP.Plugins.SecureClip/Biometric), @PluginMethod genau an write/clear bzw. den sechs Biometric-Methoden
+  // (seit v1.25 mit forget, run-14 Gruppe D)
   if (!jc.includes(CLIPHEAD_SRC) || !jb.includes(BIOHEAD_SRC)) bad.push('Plugin-Name');
   const pm = (t, names) => [t, noComments(t)].every((x) => cnt(x, /@PluginMethod\b/g) === names.length) && names.every((n) => t.includes('    @PluginMethod\n    public void ' + n + '(PluginCall call) {'));
-  if (!pm(jc, ['write', 'clear']) || !pm(jb, ['available', 'status', 'disable', 'enroll', 'unlock']) || /@PluginMethod\b/.test(jm + jwr)) bad.push('@PluginMethod');
+  if (!pm(jc, ['write', 'clear']) || !pm(jb, ['available', 'status', 'disable', 'forget', 'enroll', 'unlock']) || /@PluginMethod\b/.test(jm + jwr)) bad.push('@PluginMethod');
   // d-1: Autofill-Hebel getSystemService und onNewIntent wörtlich, je genau eine Methode; d-2: setImportantForAutofill( genau einmal (eine Rücknahme in
-  // onResume blieb sonst grün), genau drei @Override (getSystemService, onNewIntent, onCreate)
+  // onResume blieb sonst grün), genau fünf @Override (getSystemService, onNewIntent, onCreate und seit v1.25 onStop/onStart der Wegzeit)
   if (!jm.includes(GETSYS_SRC) || [jm, jmc].some((t) => cnt(t, /\bgetSystemService\s*\(\s*String\b/g) !== 1)) bad.push('getSystemService');
   if (!jm.includes(NEWINTENT_SRC) || [jm, jmc].some((t) => cnt(t, /\bvoid\s+onNewIntent\s*\(/g) !== 1)) bad.push('onNewIntent');
-  if ([jm, jmc].some((t) => cnt(t, /setImportantForAutofill\s*\(/g) !== 1 || cnt(t, /@Override\b/g) !== 3)) bad.push('Autofill/Override');
+  if ([jm, jmc].some((t) => cnt(t, /setImportantForAutofill\s*\(/g) !== 1 || cnt(t, /@Override\b/g) !== 5)) bad.push('Autofill/Override');
   // d-4: Neustart-Regel — bootTag, sameBoot und aad wörtlich, je genau eine Methode; die Code-Zählungen zusätzlich ohne Zeichenketteninhalt
   if (!jb.includes(BOOTTAG_SRC) || !jb.includes(SAMEBOOT_SRC) || !jb.includes(AAD_SRC)
       || [jb, jbc].some((t) => cnt(t, /\bString\s+bootTag\s*\(/g) !== 1 || cnt(t, /\bboolean\s+sameBoot\s*\(/g) !== 1 || cnt(t, /\bvoid\s+aad\s*\(/g) !== 1)) bad.push('Neustart-Regel');
   if (cnt(jbs, /\baad\(cipher, ad\);/g) !== 2 || cnt(jbs, /!keep && !sameBoot\(/g) !== 2 || cnt(jbs, /\bsameBoot\(/g) !== 3 || cnt(jbs, /\bbootTag\(\)/g) !== 3
       || cnt(jbs, /optBoolean\("", false\)/g) !== 2 || cnt(jbs, /\bboot \+ ""/g) !== 2 || !jbs.includes('c.updateAAD(boot.getBytes(') || !jbs.includes('Settings.Global.BOOT_COUNT')
-      || !['setUserAuthenticationRequired(true)', 'setInvalidatedByBiometricEnrollment(true)', 'setConfirmationRequired(true)', 'BIOMETRIC_STRONG', 'FEATURE_FINGERPRINT', 'canaryState()'].every((s) => jbs.includes(s)))
+      || !['setUserAuthenticationRequired(true)', 'setInvalidatedByBiometricEnrollment(true)', 'setConfirmationRequired(true)', 'FEATURE_FINGERPRINT', 'canaryState()'].every((s) => jbs.includes(s))
+      || cnt(jbs, /\bBIOMETRIC_STRONG\b/g) !== 1)   // r2d-7: als ganzes Wort (die Teilzeichenkette erfüllte schon AUTH_BIOMETRIC_STRONG aus createKey)
     bad.push('Neustart-Regel/AAD ohne Zeichenketten');
   // r2d-1 (Runde 2): status/enroll/unlock wörtlich und je genau einmal — roh als void-Methode (eine Kopie im Kommentar über einer geänderten Methode zählte
   // sonst mit) und ohne Kommentare/Zeichenketten jeder Name genau einmal (keine Überladung, kein zweiter Aufrufweg)
@@ -628,13 +859,65 @@ const DELKEY_SRC = "    private static void deleteKey(String alias) {\n        t
       || ['status', 'enroll', 'unlock'].some((n) => cnt(jb, new RegExp('\\bvoid\\s+' + n + '\\s*\\(', 'g')) !== 1 || cnt(jbs, new RegExp('\\b' + n + '\\s*\\(', 'g')) !== 1))
     bad.push('Neustart-/Kanarien-Auswertung (status/enroll/unlock)');
   // nb-1: canaryState wörtlich und genau einmal — roh UND ohne Kommentare genau eine `String canaryState(` (eine Kopie im Kommentar über einer geänderten Methode
-  // zählte sonst mit), ohne Kommentare/Zeichenketten `canaryState(` genau 5× (die Methode + die vier Aufrufe in STATUS_SRC/ENROLL_SRC/UNLOCK_SRC: keine Überladung,
-  // kein zweiter Weg); wipe/wipeAll/deleteKey (verwerfen Slot und Kanarie) wörtlich, je genau eine Methode
-  if (!jb.includes(CANARY_SRC) || [jb, jbc].some((t) => cnt(t, /\bString\s+canaryState\s*\(/g) !== 1) || cnt(jbs, /\bcanaryState\s*\(/g) !== 5)
+  // zählte sonst mit), ohne Kommentare/Zeichenketten `canaryState(` genau 8× (seit v1.25: die Methode + drei Aufrufe in status, zwei in enroll, zwei in unlock —
+  // keine Überladung, kein zweiter Weg); wipe/wipeAll/deleteKey (verwerfen Slot und Kanarie) wörtlich, je genau eine Methode
+  if (!jb.includes(CANARY_SRC) || [jb, jbc].some((t) => cnt(t, /\bString\s+canaryState\s*\(/g) !== 1) || cnt(jbs, /\bcanaryState\s*\(/g) !== 8)
     bad.push('Kanarie (canaryState)');
   if (!jb.includes(WIPE_SRC) || !jb.includes(WIPEALL_SRC) || !jb.includes(DELKEY_SRC)
       || ['wipe', 'wipeAll', 'deleteKey'].some((n) => [jb, jbc].some((t) => cnt(t, new RegExp('\\bvoid\\s+' + n + '\\s*\\(', 'g')) !== 1)))
     bad.push('Slot/Kanarie verwerfen (wipe/wipeAll/deleteKey)');
+  // ── v1.25 (run-14 Gruppe D, Fix run-14/fix-bio): Querfunde Tracker run-3 #2/#3/#5, Privat-Projekt run-2 #4/#5/#6, Kanarien-Merker ──
+  // Merker: genau ein Weg zur Kanarie (newCanary legt an UND setzt den Merker; createKey(CANARY) genau einmal), der Alias CANARY genau an fünf Stellen (Feld,
+  // getKey in canaryState, createKey/deleteKey in newCanary, deleteKey in wipeAll) — ein zusätzliches deleteKey(CANARY), etwa in disable, fiele auf. Der Merker
+  // wird an genau zwei Stellen gelöscht (wipeAll, newCanary) und in newCanary ZUERST (natives Review run-14 B2), siehe die Prüfung „Review B1–B3“ unten
+  if (!jb.includes(CANFLAG_SRC) || ['File\\s+canaryFlag', 'void\\s+flagCanary', 'void\\s+newCanary'].some((n) => [jb, jbc].some((t) => cnt(t, new RegExp('\\b' + n + '\\s*\\(', 'g')) !== 1))
+      || cnt(jbs, /\bcanaryFlag\(\)/g) !== 6 || cnt(jbs, /\bflagCanary\(\);/g) !== 2 || cnt(jbs, /\bnewCanary\(\);/g) !== 2 || cnt(jbs, /\bcreateKey\(CANARY\)/g) !== 1
+      || cnt(jbs, /\bCANARY\b/g) !== 5 || cnt(jbc, /"alien-pass-bio-canary\.flag"/g) !== 1 || cnt(jbs, /new FileOutputStream\(canaryFlag\(\)\)/g) !== 1 || cnt(jbs, /canaryFlag\(\)\.delete\(\)/g) !== 2
+      || !jbc.includes('if (k == null) return canaryFlag().exists() ? "invalidated" : "missing";'))
+    bad.push('Kanarien-Merker');
+  // Privat-Projekt #5: Deaktivieren behält die Kanarie, nur forget (vollständiger Neuanfang) verwirft sie; bewusstes Aktivieren lehnt bei ungültiger Kanarie einmal ab.
+  // Privat-Projekt #6: Slot-Datei ohne Schlüssel und ohne Kanarie = vom System gelöscht → invalidated (status UND unlock). Tracker #3: unlock() löscht bei einem
+  // vorübergehenden Fehler nicht mehr (kein `catch (Exception e) { wipe(); call.reject("error")`).
+  if (!jb.includes(DISABLE_SRC) || !jb.includes(FORGET_SRC) || cnt(jbs, /\bdisable\s*\(/g) !== 1 || cnt(jbs, /\bforget\s*\(/g) !== 1 || cnt(jbs, /\bwipeAll\(\);/g) !== 8
+      || !jbc.includes('} else if ("invalidated".equals(canaryState())) {\n') || cnt(jbc, /"missing"\.equals\(canaryState\(\)\)\) \{ wipeAll\(\);/g) !== 2
+      || cnt(jbc, /catch \(Exception e\) \{ wipe\(\); call\.reject\("error"\)/g) !== 0)
+    bad.push('Deaktivieren/Kanarie/unlock-Fehler (Privat-Projekt #5/#6, Tracker #3)');
+  // Natives Review run-14 (B1–B3): B1 eine gescheiterte automatische Neu-Einrichtung (rearm) verwirft nur den Slot, nie Kanarie und Merker; B2 newCanary löscht
+  // den alten Merker VOR der alten Kanarie; B3 nur die eigene Meldung "nokey" (genau ein throw, in cipherFor) führt in den Kanarien-Zweig, jede andere
+  // IllegalStateException (Keystore/GateKeeper kurz weg) gilt als vorübergehend: status() → unavailable, unlock() → error, beide ohne zu löschen
+  { const cf0 = jbc.indexOf('private Cipher cipherFor('), cf1 = jbc.indexOf('\n    }\n', cf0), th = jbc.indexOf('throw new IllegalStateException("nokey");');
+    const gSt = /catch \(IllegalStateException e\) \{\s*if \(!"nokey"\.equals\(e\.getMessage\(\)\)\) \{ o\.put\("enabled", false\); o\.put\("reason", "unavailable"\); call\.resolve\(o\); return; \}/g;
+    const gUl = /catch \(IllegalStateException e\) \{\s*if \(!"nokey"\.equals\(e\.getMessage\(\)\)\) \{ call\.reject\("error"\); return; \}/g;
+    if (cnt(jbc, /catch \(Exception e\) \{ if \(rearm\) wipe\(\); else wipeAll\(\); call\.reject\("error"\); return; \}/g) !== 1 || cnt(jbc, /catch \(Exception e\) \{ wipeAll\(\); call\.reject\("error"\)/g) !== 0
+        || !jbc.includes('private void newCanary() throws Exception { canaryFlag().delete(); deleteKey(CANARY); createKey(CANARY); flagCanary(); }')
+        || cnt(jbc, /"nokey"/g) !== 3 || cnt(jbc, /throw new IllegalStateException\("nokey"\);/g) !== 1 || !(cf0 > 0 && cf0 < th && th < cf1)
+        || cnt(jbc, /catch \(IllegalStateException e\)/g) !== 2 || cnt(jbc, gSt) !== 1 || cnt(jbc, gUl) !== 1)
+      bad.push('Review B1–B3 (rearm behält Kanarie, Merker zuerst, nur nokey)'); }
+  // Privat-Projekt #4: Boot-Kennung zuerst aus boot_id, BOOT_COUNT nur ersatzweise — beide genau einmal, in dieser Reihenfolge innerhalb von bootTag()
+  { const t0 = jbc.indexOf('private String bootTag() {'), t1 = jbc.indexOf('private boolean sameBoot('), bi = jbc.indexOf('"/proc/sys/kernel/random/boot_id"'), bc = jbc.indexOf('Settings.Global.BOOT_COUNT');
+    if (!(t0 > 0 && t0 < bi && bi < bc && bc < t1) || cnt(jbc, /boot_id/g) !== 1 || cnt(jbc, /BOOT_COUNT/g) !== 1) bad.push('Boot-Kennung (boot_id vor BOOT_COUNT)'); }
+  // Tracker #2: Riegel isStateSaved VOR authenticate, genau einmal, im Rumpf von runOnUiThread (androidx.biometric 1.1.0 kehrt sonst still zurück)
+  { const g = jbc.indexOf('if (act.isFinishing() || act.getSupportFragmentManager().isStateSaved()) { if (wipeOnFail) wipe(); call.reject("cancel"); return; }');
+    if (!jb.includes(RIEGEL_SRC) || cnt(jbc, /isStateSaved\s*\(/g) !== 1 || cnt(jbc, /isFinishing\s*\(/g) !== 1 || !(g > jbc.indexOf('act.runOnUiThread(() -> {') && g < jbc.indexOf('bp.authenticate(')))
+      bad.push('Riegel vor authenticate (isStateSaved)'); }
+  // Tracker #5: uhrfeste Wegzeit — Stempel in onStop VOR super, Meldung in onStart NACH super, genau ein Fensterereignis (nur eine Zahl), kein anderer Weg in
+  // die WebView (triggerJSEvent/evaluateJavascript/eval/loadUrl) in KEINER Java-Datei
+  { const js = /triggerWindowJSEvent|triggerJSEvent|triggerDocumentJSEvent|evaluateJavascript|\.eval\s*\(|loadUrl/g;
+    if (!jm.includes(STOPPED_SRC) || !jm.includes(ONSTOP_SRC) || !jm.includes(ONSTART_SRC) || ['onStop', 'onStart'].some((n) => [jm, jmc].some((t) => cnt(t, new RegExp('\\bvoid\\s+' + n + '\\s*\\(', 'g')) !== 1))
+        || cnt(jmc, /SystemClock\.elapsedRealtime\(\)/g) !== 2 || cnt(jmc, /triggerWindowJSEvent\("aiaway"/g) !== 1 || cnt(jmc, /\bstoppedAt\b/g) !== 5 || cnt(jmc, js) !== 1
+        || [jbc, jcc, noComments(jwr)].some((t) => cnt(t, js) !== 0))
+      bad.push('Wegzeit (onStop/onStart, aiaway)'); }
+  // b-3: je genau eine Methode bzw. ein Rückruf (roh UND ohne Kommentare), Aufrufe ohne Zeichenketten gezählt (availability: Definition, available, enroll;
+  // prompt: Definition, enroll, unlock), wipeOnFail genau sechsmal (Parameter + fünf Zweige), Fingerabdruck-Pflicht genau einmal
+  if (!jb.includes(AVAIL_SRC) || !jb.includes(PROMPTFN_SRC)
+      || [jb, jbc].some((t) => cnt(t, /\bString\s+availability\s*\(/g) !== 1 || cnt(t, /\bvoid\s+prompt\s*\(/g) !== 1 || cnt(t, /\bonAuthenticationSucceeded\s*\(/g) !== 1
+        || cnt(t, /\bonAuthenticationError\s*\(/g) !== 1 || cnt(t, /AuthenticationCallback\b/g) !== 1 || cnt(t, /\.authenticate\s*\(/g) !== 1)
+      || cnt(jbs, /\bavailability\s*\(/g) !== 3 || cnt(jbs, /\bprompt\s*\(/g) !== 3 || cnt(jbs, /\bwipeOnFail\b/g) !== 6 || cnt(jbc, /FEATURE_FINGERPRINT/g) !== 1)
+    bad.push('Rückruf prompt()/availability() (run-14 b-3)');
+  // r2d-7 (run-14 Runde 2): der WERT von AUTH steuert canAuthenticate(AUTH) in availability() und setAllowedAuthenticators(AUTH) in prompt(); die Zweitkopien
+  // oben enthalten nur den Namen. AUTH_SRC wörtlich, AUTH ohne Kommentare/Zeichenketten genau 3× (Definition + die zwei Stellen) — „| BIOMETRIC_WEAK“,
+  // „| DEVICE_CREDENTIAL“ oder „BIOMETRIC_WEAK; // BIOMETRIC_STRONG“ bestanden vorher (Probe run-14 r2d/b3, Fix run-14/fix-r2-build/b3)
+  if (!jb.includes(AUTH_SRC) || cnt(jbs, /\bAUTH\b/g) !== 3) bad.push('AUTH-Wert (run-14 r2d-7)');
   if (bad.length) { console.error('FEHLER: Java-Härtung unvollständig (' + bad.join(', ') + ') — Build abgebrochen!'); process.exit(1); }
 }
 

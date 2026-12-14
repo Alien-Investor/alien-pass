@@ -148,14 +148,16 @@ Schlüsselableitung schafft, und schlägt eine passende Argon2-Stufe vor.
   **Der Papierkorb ist gerätelokal**: beim Zusammenführen wandert die *Löschung* auf die anderen Geräte, der *Inhalt* nicht —
   wiederherstellen lässt sich ein Eintrag nur dort, wo er gelöscht wurde. Das ist Absicht (siehe [Sicherheit](#sicherheit)).
   **„Rückgängig“** (seit v1.9): Nach dem Löschen steht sechs Sekunden lang ein Knopf im Hinweis, der den Eintrag sofort zurückholt.
-- **Mehrfachauswahl** (seit v1.9): Das Symbol ☑ neben dem `+` schaltet Kästchen an jeder Zeile ein. Die Leiste unten legt die gewählten Einträge in
+- **Mehrfachauswahl** (seit v1.9): Das Auswahl-Symbol (Kästchen mit Haken) neben dem `+` schaltet Kästchen an jeder Zeile ein. Die Leiste unten legt die gewählten Einträge in
   den Papierkorb (mit einem gemeinsamen „Rückgängig“), gibt ihnen eine Kategorie oder markiert sie als Favorit. „Alle“ nimmt nur, was gerade zu
   sehen ist — Suche und Kategorie-Chips wirken weiter. Höchstens 200 auf einmal in den Papierkorb; Sperren, Tab-Wechsel oder „Abbrechen“ beenden die Auswahl.
 - **Aegis-Hürde** (optional): nach der Passphrase zusätzlich ein TOTP-Code aus Aegis. Ehrlich benannt als *Hürde*, nicht als
   zweiter Faktor — siehe [Sicherheit](#sicherheit).
 - **Auto-Lock**: nach Inaktivität (1–15 min oder aus) und im Hintergrund (sofort / 30 s / 1 min / 5 min). Bei „sofort“ sperrt die Android-App auch,
   während der Datei-Picker offen ist (am Desktop nicht); die gewählte Datei geht nicht verloren, nach dem Entsperren läuft der Import weiter
-  (bei `.vault` und PGP-Export mit der Passphrase-Abfrage).
+  (bei `.vault` und PGP-Export mit der Passphrase-Abfrage). Die Android-App misst die Zeit im Hintergrund seit v1.25 mit einer Uhr des Systems, die im
+  Tiefschlaf weiterläuft und sich nicht verstellen lässt; Zurückstellen der Uhr hält sie nicht offen. War man während des Entsperrens länger weg als die
+  Hintergrund-Sperre (höchstens 60 s, bei „sofort“ jede Abwesenheit), sperrt sie danach gleich wieder.
 - **Verschlüsseltes Backup** (`.vault`) und **Zusammenführen** zwischen Geräten: je Eintrag gewinnt
   die neuere Änderung, Löschungen werden ein Jahr lang mitgeführt. Die Datei darf eine andere
   Passphrase haben. Sync z.B. über Syncthing. Papierkorb-Inhalt reist dabei nie mit, nur die Löschung selbst.
@@ -205,9 +207,9 @@ Schlüsselableitung schafft, und schlägt eine passende Argon2-Stufe vor.
   Einzige Ergänzung gegenüber dem Sachwert-Tresor ist `'wasm-unsafe-eval'` — Chromium verlangt den Token für
   jede WebAssembly-Kompilierung (Argon2). Er erlaubt ausschließlich WASM, kein String-Eval.
 - **Sperre**: Schlüssel und alle Anzeigen werden aus dem Speicher entfernt; nach Fehlversuchen greift eine
-  Wartezeit. **Kein Autofill** — und seit v1.13 auch kein fremdes: Die App nimmt ihre WebView vom Android-Autofill-Framework aus, ein anderer
+  Wartezeit (ab dem dritten Fehlversuch, wachsend bis 30 s; ein leeres Feld zählt nicht). Die Wartezeit läuft nach der Uhr des Geräts, sie ist eine Bremse, keine kryptografische Grenze. **Kein Autofill** — und seit v1.13 auch kein fremdes: Die App nimmt ihre WebView vom Android-Autofill-Framework aus, ein anderer
   Passwort-Manager, der als Autofill-Dienst eingerichtet ist, sieht die Passphrase-Felder nicht und kann nicht anbieten, sie zu speichern.
-  Eigener nativer Code beschränkt sich auf fünf kleine, im Repo im Klartext einsehbare Stücke: FLAG_SECURE,
+  Eigener nativer Code beschränkt sich auf fünf kleine, im Repo im Klartext einsehbare Stücke: FLAG_SECURE und (seit v1.25) die Messung der Wegzeit in der MainActivity,
   Backup-Ausschluss, ein Zwischenablage-Plugin, das Fingerabdruck-Plugin und (seit v1.22) eine WebView-Unterklasse, die die Tastatur-App bittet, aus den
   Feldern nichts zu lernen (alle als Quelltext in `patch-hardening.mjs`; der
   Vendor-Hash-Check steht in `build-www.sh`, ebenfalls Klartext). Dazu ändert der Build seit v1.24 Capacitors Teilen-Plugin (ebenfalls in
@@ -218,14 +220,16 @@ Schlüsselableitung schafft, und schlägt eine passende Argon2-Stufe vor.
   und ist an den Passphrase-Slot der Datei gebunden — das Dateiformat bleibt unverändert, Backups tragen nichts davon mit. Aktivieren
   verlangt die Passphrase. Ein Fingerabdruck ist kein Geheimnis und lässt sich erzwingen; darum verlangt die App die Passphrase **nach jedem
   Neustart** (beim nächsten Start wird der Slot verworfen und nach der Passphrase mit frischem Zufall neu angelegt), nach einem
-  Passphrase-Wechsel und bei neuem Fingerabdruck im System. Der Neustart-Zwang ist eine Regel im Code, keine kryptografische Garantie —
+  Passphrase-Wechsel und bei neuem Fingerabdruck im System. Einen neu registrierten Finger erkennt die App seit v1.25 auch über das Deaktivieren hinweg: Sie
+  warnt am nächsten Sperrbildschirm oder lehnt das nächste Aktivieren einmal ab. Auch das Entfernen der Displaysperre (Android löscht dabei die Schlüssel der App) gilt als Warnfall. Der Neustart-Zwang ist eine Regel im Code, keine kryptografische Garantie —
   im Zweifel Handy neu starten. **Schalter „auch nach Neustart“ (seit v1.8, ab Werk aus):** Beim Aktivieren lässt sich ankreuzen, dass der
   Fingerabdruck über einen Neustart hinaus gilt. Der Neustart-Zwang schützt nur in einem Fall: Jemand kennt oder erzwingt die Geräte-PIN
   **und** kann den Finger erzwingen — dann hilft ein Neustart, weil die App danach die Passphrase will. GrapheneOS startet ab Werk neu, sobald
   das Handy 18 Stunden am Stück gesperrt bleibt (einstellbar von 10 Minuten bis 72 Stunden); wer den Zähler kurz stellt, tippt die Passphrase
   entsprechend oft. Mit dem Haken bleibt nach einem Neustart allein die Geräte-PIN-Pflicht des Systems; Passphrase-Wechsel, neuer
   Fingerabdruck und „Jetzt sperren“ verlangen die Passphrase weiterhin. Die Wahl steckt im Slot selbst und ist zusammen mit der
-  Boot-Kennung des Geräts (seit v1.8 der Android-Boot-Zähler) im verschlüsselten Slot mitauthentisiert — nachträglich lässt sie sich nicht
+  Boot-Kennung des Geräts (seit v1.25 die Boot-Kennung des Kernels, die sich auch per USB-Debugging nicht zurückstellen lässt; der Android-Boot-Zähler
+  gilt nur noch ersatzweise) im verschlüsselten Slot mitauthentisiert — nachträglich lässt sie sich nicht
   umschreiben, ändern geht nur durch Deaktivieren und erneutes Aktivieren. **Welche Biometrie zählt:** Android kennt keine „nur Fingerabdruck“-Bindung; der Schlüssel gilt für jede
   Biometrie der Klasse „stark“ auf dem Gerät. Wo eine starke Gesichtserkennung eingerichtet ist (manche Stock-Pixel; GrapheneOS hat keine),
   öffnet auch sie den Tresor, nach einem Bestätigungs-Tipp. Die App setzt einen Fingerabdrucksensor voraus. **„Jetzt sperren“ ist der bewusste
@@ -279,9 +283,9 @@ Schlüsselableitung schafft, und schlägt eine passende Argon2-Stufe vor.
     einzelnen Grafikkarte in etwa zehn Minuten — als Schutz für die Tresordatei reicht das nie, jede weitere Ziffer verzehnfacht nur den Aufwand. Die PIN schützt allein diese Kopie. „Gesperrt“ heißt mit PIN nicht mehr „Schlüssel
     aus dem Speicher gelöscht“: Wer den Arbeitsspeicher des laufenden Programms auslesen kann, hat den verpackten Schlüssel und kann PINs
     offline raten — die drei Fehlversuche sind eine Regel im Code, keine kryptografische Grenze. Verworfen wird die PIN nach drei
-    Fehlversuchen, nach einem Passphrase-Wechsel, beim Löschen des Tresors, bei einer getauschten Tresordatei, veränderten Kopfdaten oder verändertem
-    Passphrase-Slot (die Kopie ist an beide gebunden), nach 24 Stunden und beim Beenden. Ist nur der Inhalt der Datei beschädigt oder verändert, meldet die
-    App das, zählt keinen Fehlversuch und behält die PIN (seit v1.23). „Jetzt sperren“ (Strg+L) ist der Riegel: danach
+    Fehlversuchen, nach einem Passphrase-Wechsel, beim Löschen des Tresors, bei einer getauschten Tresordatei oder einem veränderten
+    Schlüsselbereich (die Kopie ist daran gebunden), nach 24 Stunden und beim Beenden. Ist die Datei nur beschädigt oder nicht lesbar, meldet die App das,
+    zählt keinen Fehlversuch und behält die PIN (seit v1.23). „Jetzt sperren“ (Strg+L) ist der Riegel: danach
     einmal die Passphrase, dann gilt die PIN wieder. Wer den Rechner mit anderen teilt oder unverschlüsselten Swap hat, lässt die PIN aus.
   - **„Hintergrund“ heißt am Desktop minimiert oder versteckt.** Ein Wechsel zu einem anderen Fenster (Alt+Tab) sperrt nicht, leert aber
     getippte Passphrasen und PINs.

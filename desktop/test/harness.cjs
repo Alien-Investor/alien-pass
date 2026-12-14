@@ -1215,12 +1215,14 @@ async function spiegelfeld(){
 }
 
 // [2v] a-1 (b): wie [2o] (fremde Auswahl = erstes Wort der Feld-Markierung), Geste = Klick auf ein Kästchen mit/ohne 1 px Zittern, dann Löschen (wie Frist).
-// Erste Fassung von selMoved: peek beim Zitter-Klick → die Hülle merkte den Hash der fremden Auswahl und löschte sie. AP_KV=knopf,knopfstill,knopf (Vorgabe)
+// Erste Fassung von selMoved: peek beim Zitter-Klick → die Hülle merkte den Hash der fremden Auswahl und löschte sie. AP_KV=knopf,knopfstill,knopf,knopfhalt (Vorgabe).
+// knopfhalt (v1.25, run-14 H-3, wie Tresor v3.12 phase1b 2): Taste auf dem Kästchen HALTEN, Umschalt drücken (keyup meldet bei gehaltener Taste), loslassen — ohne
+// Mausbewegung, also ohne das Neu-Merken beim ersten mousemove; nur hier vergleicht selMoved den beim DRÜCKEN gemerkten Stand (Feld vs. Seite, run-13 a-1).
 async function fremdknopf(){
   const wc=win.webContents, mouse=mouseOfM(wc), G='GEHEIM-'+process.pid, KN=process.env.AP_KNOPF||'#f-fav';
   if(!(await unlockM())){ R('entsperrt',false); return; }
   const lines=Array.from({length:12},(_,i)=>'Zeile '+i+' '+G+' text').join('\n');
-  for(const v of (process.env.AP_KV||'knopf,knopfstill,knopf').split(',')){
+  for(const v of (process.env.AP_KV||'knopf,knopfstill,knopf,knopfhalt').split(',')){
     await formM('FremdKnopf',lines);
     await js(`(()=>{ const t=document.getElementById('f-notes'); t.style.height='200px'; t.scrollIntoView({block:'center'}); t.focus(); t.setSelectionRange(0,0); t.scrollTop=0; return true; })()`); await sleep(150);
     await clipboard.selection.clear(); await ensureFocusM();
@@ -1228,11 +1230,13 @@ async function fremdknopf(){
     await ziehM(mouse,{x:a.x-2,y:a.y},z,8,30); mouse('mouseUp',z.x,z.y); await sleep(600);
     const s=await fselM('f-notes'); const S=s.v.slice(s.s,s.e); const pS=(await prim())===S; const F=S.split(' ')[0];
     await clipboard.selection.writeText(F); await sleep(200); const vorF=(await prim())===F;
-    const k=await posM(KN,false); await klickM(mouse,k,v==='knopf');
+    const k=await posM(KN,false);
+    if(v==='knopfhalt'){ mouse('mouseDown',k.x,k.y); await sleep(120); keyNCM(wc,'Shift'); await sleep(300); mouse('mouseUp',k.x,k.y); }
+    else await klickM(mouse,k,v==='knopf');
     await sleep(600); const nach=await lageM('f-notes');
     await js('AlienDesktop.clip.clear()'); await sleep(800); const pEnd=await prim();
     const vorb=pS&&vorF&&F.length>0&&nach.akt===KN.slice(1)&&nach.f[0]===s.s&&nach.f[1]===s.e;   // Lage: Fokus auf dem Kästchen, Feld-Markierung steht noch
-    R(`fremde Auswahl = erstes Wort der Feld-Markierung, Klick auf ${KN} ${v==='knopf'?'mit 1 px Zittern':'ohne Bewegung'}, Löschen: fremde Auswahl bleibt stehen`, vorb&&pEnd===F,
+    R(`fremde Auswahl = erstes Wort der Feld-Markierung, Klick auf ${KN} ${v==='knopf'?'mit 1 px Zittern':v==='knopfhalt'?'gehalten + Umschalt, ohne Bewegung':'ohne Bewegung'}, Löschen: fremde Auswahl bleibt stehen`, vorb&&pEnd===F,
       {vorb,pS,vorF,nach,Flen:F.length,primNachher:pEnd===F?'fremd':pEnd===''?'leer':'anders'});
     await clipboard.selection.clear();
   }
@@ -1244,17 +1248,24 @@ async function fremdknopf(){
 // Fassung sah „nicht geändert“, kein reselect und kein peek, PRIMARY hinkte hinterher (gemessen 135 von 157 Zeichen Passwort-Klartext nach Frist UND Sperre).
 // Gesten in der Reihenfolge des Fundberichts. AP_GLV=pass:feld,notes:feld (Vorgabe); pass:knopf/pass:tab sind Kontrollen: dort hält Chromium die verdeckte
 // Markierung als Auswahl, das Drücken startet Ziehen-und-Ablegen (ds 1), die Lage entsteht nicht → rot über vorb.
+// Länge 28 Teile bzw. 60 Zeilen (statt 14/30) und bis zu AP_NZMAX (3) Versuche wie in zurnach (v1.25, 14.12.2026): nach einem Neustart des Rechners zog Chromium
+// PRIMARY beim ruhenden Nachrollen sofort nach, die Lage fehlte 4 von 4 Mal (Gegenprobe mit der index.html von fcc92d6: 3 von 3). Wiederholt wird nur ohne Lage UND
+// ohne Rest (PRIMARY = Endstand, nach Frist und Sperre leer); ein Versuch mit Rest ist sofort rot. Wiederholungen stehen im Namen und in info.fehl — nie still.
 async function gleichfeld(){
   const wc=win.webContents, mouse=mouseOfM(wc), G='E'+process.pid, M='mk-gl-'+process.pid, A=process.env.AP_GLA||'f-title';
   const cnt=t=>(t.match(new RegExp(G,'g'))||[]).length;
   if(!(await unlockM())){ R('entsperrt',false); return; }
   await instM();
   for(const v of (process.env.AP_GLV||'pass:feld,notes:feld').split(',')){ const [wo,wie]=v.split(':');
+   const MAXV=Number(process.env.AP_NZMAX||3), fehl=[];
+   for(let ver=1;;ver++){
     const feld=wo==='pass'?'f-pass':'f-notes', T=`document.getElementById('${feld}')`;
-    const n=Number(process.env.AP_GLN||(wo==='pass'?14:30));
+    const n=Number(process.env.AP_GLN||(wo==='pass'?28:60));
     const val=wo==='pass'?Array.from({length:n},(_,i)=>G+'x'+i).join('-'):Array.from({length:n},(_,i)=>'Zeile '+i+' '+G+' text').join('\n');
     await formM('Gleich-'+wo+'-'+wie+'-'+process.pid,wo==='notes'?val:''); if(wo==='pass') await fill('f-pass',val); await sleep(200);
-    // (1) B ganz markieren (wie Fokus per Tab bzw. Strg+A im Feld)
+    // (1) B ganz markieren (wie Fokus per Tab bzw. Strg+A im Feld). PRIMARY vorher leeren (v1.25, run-14 H-4, wie Tresor v3.12 phase1b 3): das select() per Skript
+    // schreibt PRIMARY nicht immer — eine fremde Auswahl (z. B. im Terminal) bliebe stehen, weg0 wäre falsch rot
+    await clipboard.selection.clear(); await sleep(150);
     await js(`(()=>{ const t=${T}; ${wo==='notes'?"t.style.height='120px';":''} t.scrollIntoView({block:'center'}); t.focus(); t.select(); return true; })()`); await sleep(400);
     const s0=await fselM(feld);
     await ensureFocusM();
@@ -1294,11 +1305,13 @@ async function gleichfeld(){
     const len=s0.v.length;
     const vorb=s0.s===0&&s0.e===len&&nach.akt!==feld&&nach.f[0]===0&&nach.f[1]===len&&weg0&&nachDruck.s===nachDruck.e&&ev.ds===0&&ev.md===1&&ev.mu===1&&ev.mmb>=1
       &&cnt(pR)>0&&pR!==M&&ende&&selR.length===len&&cnt(selR)>cnt(pR)&&s.s===0&&s.e===len;
-    R(`${feld}: verdeckt ganz markiert, Fokus per ${wie} weg, Frist, erneut vom Anfang bis zum Ende gezogen (Nachrollen bis ans Ende): PRIMARY = Endstand, nach Frist und Sperre leer`,
-      vorb&&p===sel&&weg&&cnt(pL)===0,
+    const sauber=p===sel&&weg&&cnt(pL)===0;
+    if(!vorb&&ver<MAXV&&sauber){ fehl.push({ver,stufen,rollt,ende,ruhe:{pLen:pR.length,selLen:selR.length},weg0,nach,ev,gesperrt}); await clipboard.selection.clear(); await relockM(); await sleep(500); continue; }
+    R(`${feld}: verdeckt ganz markiert, Fokus per ${wie} weg, Frist, erneut vom Anfang bis zum Ende gezogen (Nachrollen bis ans Ende): PRIMARY = Endstand, nach Frist und Sperre leer${ver>1?(vorb?` (Lage im ${ver}. Versuch)`:` (keine Lage in ${ver} Versuchen)`):''}`,
+      vorb&&sauber,
       {vorb,s0:[s0.s,s0.e,len],nach,weg0,nachDruck:[nachDruck.s,nachDruck.e,nachDruck.akt],stufen,rollt,ende,ev,ruhe:{pLen:pR.length,pMarker:cnt(pR),selLen:selR.length,selMarker:cnt(selR)},
-       pLen:p.length,pMarker:cnt(p),selLen:sel.length,gleich:p===sel,weg,nachFristMarker:cnt(pW),gesperrt,nachSperreLen:pL.length,nachSperreMarker:cnt(pL)});
-    await clipboard.selection.clear(); await relockM();
+       pLen:p.length,pMarker:cnt(p),selLen:sel.length,gleich:p===sel,weg,nachFristMarker:cnt(pW),gesperrt,nachSperreLen:pL.length,nachSperreMarker:cnt(pL),versuche:ver,fehl});
+    await clipboard.selection.clear(); await relockM(); break; }
   }
 }
 
@@ -1381,6 +1394,13 @@ async function zurueck(){
 // warten bis leer, loslassen, Frist, Strg+L. Lage (vorb) über N-a hinaus: ein eigenes Capture spiegelt selLast (letzte nicht leere Feld-Markierung bei gehaltener
 // Taste, registriert NACH dem der App, sieht also denselben Stand) — dieser gemerkte Stand muss vom PRIMARY-Stand vor dem Loslassen VERSCHIEDEN sein (sonst wäre es
 // ein [2x]-Fall, die alte Meldung passte). Nur Längen, Marker und Wahrheitswerte in der Ausgabe. AP_NZV=pass:aussen,notes:oben (Vorgabe), AP_NZWAIT (ms).
+// Seit F-10 merkt die App zusätzlich NACH Chromiums Schritt (setTimeout 0); der Spiegel bleibt beim Capture allein und hält damit die Lage des ursprünglichen
+// na-1-Fundes fest (Gegenprobe 1ae497a rot), nicht mehr den genauen App-Stand.
+// Wiederholung bis zur Lage (v1.25, run-14 a-1/r2a): ob Chromium PRIMARY beim ruhenden Nachrollen nachzieht, hängt an der Zustellung, nicht an der App (a: 1 von 7
+// Läufen vorb:false bei unverändertem Code; r2a: ohne Wiederholung 2 von 10 Läufen, meist der erste f-notes-Versuch eines Prozesses, PRIMARY holt beim Nachrollen auf).
+// Die Geste läuft je Variante bis zu AP_NZMAX (Vorgabe 3) Mal; geurteilt wird über den ersten Versuch MIT Lage.
+// Rot, wenn kein Versuch die Lage erreicht ODER irgendein Versuch nach Frist/Sperre Feldtext zurücklässt (dann ohne weitere Versuche). Wiederholungen stehen im
+// Namen („Lage im n. Versuch“ bzw. „keine Lage in n Versuchen“) und mit ihren Lage-Werten in info.fehl — nie still.
 async function zurnach(){
   const wc=win.webContents, mouse=mouseOfM(wc), G='N'+process.pid, M='mk-zn-'+process.pid;
   const cnt=t=>(t.match(new RegExp(G,'g'))||[]).length;
@@ -1393,8 +1413,11 @@ async function zurnach(){
       if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA')&&typeof a.selectionStart==='number'&&a.selectionStart!==a.selectionEnd) window.__znM={s:a.selectionStart,e:a.selectionEnd,id:a.id}; },true);
     document.addEventListener('mouseup',e=>{ if(e.button===0) h=false; },true); } return true; })()`);
   for(const v of (process.env.AP_NZV||'pass:aussen,notes:oben').split(',')){ const [wo,wie]=v.split(':');
+   const MAXV=Number(process.env.AP_NZMAX||3), fehl=[];
+   for(let ver=1;;ver++){
     const feld=wo==='pass'?'f-pass':'f-notes', T=`document.getElementById('${feld}')`;
-    const val=wo==='pass'?Array.from({length:14},(_,i)=>G+'x'+i).join('-'):Array.from({length:30},(_,i)=>'Zeile '+i+' '+G+' text').join('\n');
+    // Länge (v1.25, r2a): 28 Teile bzw. 60 Zeilen statt 14/30 — Chromium braucht beim ruhenden Nachrollen länger bis ans Ende, PRIMARY holt seltener auf (Lage-Rate gemessen)
+    const val=wo==='pass'?Array.from({length:28},(_,i)=>G+'x'+i).join('-'):Array.from({length:60},(_,i)=>'Zeile '+i+' '+G+' text').join('\n');
     await formM('Zurnach-'+v+'-'+process.pid,wo==='notes'?val:''); if(wo==='pass') await fill('f-pass',val); await sleep(200);
     await js(`(()=>{ const t=${T}; ${wo==='notes'?"t.style.height='120px';":''} t.scrollIntoView({block:'center'}); t.focus(); t.setSelectionRange(0,0); t.scrollLeft=0; t.scrollTop=0; return true; })()`); await sleep(300);
     await clipboard.selection.writeText(M); await sleep(150); await ensureFocusM(); await instM();
@@ -1414,8 +1437,11 @@ async function zurnach(){
     const pR=await prim(), sR=await fselM(feld), selR=sR.v.slice(sR.s,sR.e);
     // in EINEM Zug vor den Feldanfang
     const back=wo==='pass'?{x:b.l-30,y:a.y}:{x:a.x,y:Math.max(2,bb.top-25)};
-    mouse('mouseMove',back.x,back.y,{mod:['leftButtonDown']}); await sleep(300);
-    const sB=await fselM(feld), pB=await prim();
+    // Schnappschuss sB = ERSTE Lesung nach dem Zug, die vom Ruhestand abweicht (v1.25, run-14 H-1): nach festen 300 ms war die Markierung seit einem Kernel-Wechsel
+    // am Prüfrechner schon leer gerollt, vorb rot bei unverändertem App-Code (Grundlauf 13.12.2026 2/2, Gegenprobe mit 50 ms grün). Abgetastet, höchstens 3 s.
+    mouse('mouseMove',back.x,back.y,{mod:['leftButtonDown']});
+    let sB=await fselM(feld); { const t0=Date.now(); while(Date.now()-t0<3000&&sB.s===sR.s&&sB.e===sR.e){ await sleep(5); sB=await fselM(feld); } }
+    const pB=await prim();
     const leer=await until(`${T}.selectionStart===${T}.selectionEnd`,Number(process.env.AP_NZWAIT||30000)); await sleep(400);
     const pVorLos=await prim(), gm=await js('window.__znM'), gem=gm&&gm.id===feld?sR.v.slice(gm.s,gm.e):'';
     mouse('mouseUp',back.x,back.y); await sleep(800);
@@ -1428,12 +1454,14 @@ async function zurnach(){
     // Markierung zurück, PRIMARY hielt dabei einen Rest des Feldtextes, der gemerkte Stand (Spiegel von selLast) ist ein ANDERER als dieser PRIMARY-Stand, kein
     // Ziehen-und-Ablegen, je ein Drücken/Loslassen, danach gesperrt
     const vorb=ende&&cnt(pR)>0&&pR!==M&&cnt(selR)>cnt(pR)&&sB.e>sB.s&&leer&&rest(pVorLos)&&gem.length>0&&gem!==pVorLos&&s1.s===s1.e&&ev.ds===0&&ev.md===1&&ev.mu===1&&gesperrt;
-    R(`${feld}: nachgerollt (PRIMARY hinkt), in einem Zug ${wie==='aussen'?'links vor das Feld':'über das Feld'} zurück, Chromium rollt bis zur leeren Markierung, losgelassen: nach Frist und Sperre kein Feldtext in PRIMARY`,
+    if(!vorb&&ver<MAXV&&!rest(p2)&&!rest(p3)){ fehl.push({ver,stufen,rollt,ende,ruhe:{pLen:pR.length,selLen:selR.length},nachZug:{s:sB.s,e:sB.e,pLen:pB.length},leer,vorLos:pVorLos.length,gem:gem.length,gleich:gem===pVorLos,ev,gesperrt});
+      await clipboard.selection.clear(); await relockM(); await sleep(500); continue; }
+    R(`${feld}: nachgerollt (PRIMARY hinkt), in einem Zug ${wie==='aussen'?'links vor das Feld':'über das Feld'} zurück, Chromium rollt bis zur leeren Markierung, losgelassen: nach Frist und Sperre kein Feldtext in PRIMARY${ver>1?(vorb?` (Lage im ${ver}. Versuch)`:` (keine Lage in ${ver} Versuchen)`):''}`,
       vorb&&!rest(p2)&&!rest(p3),
       {vorb,stufen,rollt,ende,ruhe:{pLen:pR.length,pMarker:cnt(pR),selLen:selR.length,selMarker:cnt(selR)},nachZug:{s:sB.s,e:sB.e,pLen:pB.length,pMarker:cnt(pB)},leer,
        vorLos:{len:pVorLos.length,marker:cnt(pVorLos),rest:rest(pVorLos)},gemerkt:{len:gem.length,marker:cnt(gem),gleichPrim:gem===pVorLos,primAnfang:pVorLos.length>0&&gem.startsWith(pVorLos)},
-       ev,nachLos:{len:p1.length,marker:cnt(p1)},nachFrist:{len:p2.length,marker:cnt(p2),rest:rest(p2)},gesperrt,nachSperre:{len:p3.length,marker:cnt(p3),rest:rest(p3)}});
-    await clipboard.selection.clear(); await relockM();
+       ev,nachLos:{len:p1.length,marker:cnt(p1)},nachFrist:{len:p2.length,marker:cnt(p2),rest:rest(p2)},gesperrt,nachSperre:{len:p3.length,marker:cnt(p3),rest:rest(p3)},versuche:ver,fehl});
+    await clipboard.selection.clear(); await relockM(); break; }
   }
 }
 
@@ -1487,12 +1515,92 @@ async function haltweg(){
     const gehalten=wie==='ohne'?evVor.mu===1:evVor.mu===0;
     const vorb=cnt(geschrieben)>0&&selMitte>0&&geleert&&(!cp||gesperrt)&&evVor.md===1&&evVor.ds===0&&gehalten&&evNach.md===0&&evNach.ds===0;
     const wegText=weg==='min'?(cp?'minimiert bei Sperre „sofort“':'Fenster minimiert'):weg==='hide'?(cp?'versteckt bei Sperre „sofort“':'Fenster versteckt'):'Fensterwechsel (blur)';
+    // Urteil auch über pWeg (v1.25, run-14 H-2, wie Tresor v3.12 phase1b 1): gemessen war es schon, geprüft nicht — lag die Passphrase nach dem Wegwechseln noch in
+    // PRIMARY und löschte erst die Meldung beim Loslassen (selLast-Schnappschuss) sie zur Frist, blieb die Probe grün, obwohl „danach (Wegwechsel …)“ verletzt war
     R(`#${fid} per Ziehen markiert, ${wie==='ohne'?'losgelassen, dann Fensterwechsel (Kontrolle)':'Taste gehalten, '+wegText}: danach (Wegwechsel, Frist, Entsperren) keine Passphrase in PRIMARY`,
-      vorb&&cnt(p2)===0&&cnt(p3)===0,
+      vorb&&cnt(pWeg)===0&&cnt(p2)===0&&cnt(p3)===0,
       {vorb,stufen,mitte:{sel:selMitte,pLen:geschrieben.length,pMarker:cnt(geschrieben)},evVor,evNach,folge:wf,geleert,gesperrt,nachWeg:{len:pWeg.length,marker:cnt(pWeg)},
        nachLos:{len:p1.length,marker:cnt(p1)},nachFrist:{len:p2.length,marker:cnt(p2)},nachEntsperren:{len:p3.length,marker:cnt(p3)}});
     await clipboard.selection.clear();
   }
+}
+
+// [2za] v1.25 run-14 F-10 (Querfund Notes v1.15 run-13 #8 / a-2) in der echten Hülle: Passphrase im Gate-Feld per Ziehen markiert (Chromium legt sie dabei nach
+// PRIMARY), die Pforte leert das Feld (Fehlversuch bzw. Erfolg nach Argon2), während die Taste noch gehalten ist; erst danach losgelassen. Die alte Fassung merkte
+// selLast als [feld,s,e] und las beim Loslassen das leere Feld — gemeldet wurde nichts, die Passphrase blieb nach Frist und Sperre in PRIMARY (Browser-Messung run-14
+// p10 GC). Argon2 hält ein Haken in window.deriveKek (Hauptwelt) an, bis das Ziehen PRIMARY geschrieben hat. Gesten in der Reihenfolge des Fundberichts.
+// AP_GFV=falsch,richtig (Vorgabe). Nur Längen, Marker und Wahrheitswerte in der Ausgabe.
+async function gatefeld(){
+  const wc=win.webContents, mouse=mouseOfM(wc), G='GF'+process.pid, M='mk-gf-'+process.pid, F=`document.getElementById('lock-pass')`;
+  if(!(await unlockM())){ R('entsperrt',false); return; }
+  await instM();
+  const hook=await js(`(()=>{ if(!window.__gfHook){ window.__gfHook=1; window.__gfHeld=0; window.__gfRel=null; window.__gfOn=false; const on=window.deriveKek;
+    window.deriveKek=async function(){ if(window.__gfOn){ window.__gfOn=false; window.__gfHeld++; await new Promise(r=>{ window.__gfRel=()=>{ window.__gfRel=null; r(); }; }); } return on.apply(this,arguments); }; }
+    return typeof window.deriveKek==='function'; })()`);
+  for(const v of (process.env.AP_GFV||'falsch,richtig').split(',')){
+    await js('App.lock(); true'); await until(visible('screen-lock'),5000); await sleep(500); await ensureFocusM();
+    const val=v==='richtig'?PP:Array.from({length:6},(_,i)=>G+'f'+i).join('-'), hit=p=>p.length>=4&&val.includes(p);
+    await fill('lock-pass',val); const h0=await js('window.__gfHeld');
+    await js(`(()=>{ const t=${F}; t.focus(); t.setSelectionRange(0,0); t.scrollLeft=0; window.__gfOn=true; document.getElementById('unlock-btn').click(); return true; })()`);
+    const angehalten=await until(`window.__gfHeld>${h0}`,10000);
+    await clipboard.selection.writeText(M); await sleep(150); await ensureFocusM(); await instM();
+    const b=await boxM('lock-pass'), a={x:b.l+1,y:b.y}, z={x:a.x+Math.min(160,(b.r-b.l)*0.6),y:b.y};
+    mouse('mouseDown',a.x,a.y); await sleep(60); let stufen=0;
+    for(let i=1;i<=4;i++){ const e0=await js(`${F}.selectionEnd`); mouse('mouseMove',a.x+(z.x-a.x)*i/4,a.y,{mod:['leftButtonDown']}); if(await until(`${F}.selectionEnd>${e0}`,2000)) stufen++; }
+    const geschrieben=await (async()=>{ const t0=Date.now(); while(Date.now()-t0<3000){ const p=await prim(); if(hit(p)) return p; await sleep(100); } return await prim(); })();
+    const selMitte=await js(`${F}.selectionEnd-${F}.selectionStart`);
+    await js('window.__gfRel&&window.__gfRel(); true');
+    const fertig=await until(v==='richtig'?visible('screen-app'):`!document.getElementById('unlock-btn').disabled&&document.getElementById('lock-err').textContent!==''`,60000);
+    await sleep(400);
+    const geleert=await js(`${F}.value===''`), evVor=await instM();
+    mouse('mouseUp',z.x,z.y); await sleep(800);
+    const evNach=await instM(), p1=await prim();
+    await js('AlienDesktop.clip.clear()'); await sleep(1500); const p2=await prim();
+    if(v==='richtig'){ strgLM(wc); await sleep(1800); } else { await relockM(); await sleep(600); }
+    const p3=await prim();
+    // Lage: Argon2 stand, das Ziehen schrieb die Passphrase nach PRIMARY, die Pforte leerte das Feld bei noch gedrückter Taste (kein mouseup davor), genau ein
+    // Loslassen danach, kein Ziehen-und-Ablegen
+    const vorb=hook&&angehalten&&hit(geschrieben)&&selMitte>0&&fertig&&geleert&&evVor.md===1&&evVor.mu===0&&evVor.ds===0&&evNach.mu===1&&evNach.md===0;
+    R(`#lock-pass per Ziehen markiert, ${v==='richtig'?'richtige':'falsche'} Passphrase, die Pforte leert das Feld bei gehaltener Taste, dann losgelassen: nach Frist und ${v==='richtig'?'Sperre':'Entsperren'} keine Passphrase in PRIMARY`,
+      vorb&&!hit(p2)&&!hit(p3),
+      {vorb,hook,angehalten,stufen,mitte:{sel:selMitte,pLen:geschrieben.length,treffer:hit(geschrieben)},fertig,geleert,evVor,evNach,
+       nachLos:{len:p1.length,treffer:hit(p1)},nachFrist:{len:p2.length,treffer:hit(p2)},danach:{len:p3.length,treffer:hit(p3)}});
+    await clipboard.selection.clear(); await relockM();
+  }
+}
+
+// [2zb] v1.25 run-14 F-11 (Querfund Notes v1.15, Gerätetest Flatpak, kosmetisch): im offenen Handbuch zwei Balken rechts — der des Overlays und der Seite dahinter.
+// Gemessen in der echten Hülle: sichtbare Balken bei offenem Handbuch (Seite: innerWidth − clientWidth, Overlay: offsetWidth − clientWidth), Markieren per Maus im
+// Handbuch (PRIMARY = Auswahl, Frist löscht) und danach in der Detailansicht, Rollstand der Seite nach dem Schließen. CSS an html kann das Markieren stören
+// (Notes-Lehre v1.10 (5)) — darum beide Markier-Proben im selben Schritt.
+async function balken(){
+  const wc=win.webContents, mouse=mouseOfM(wc), M='mk-bk-'+process.pid, TD='Balken-Detail-'+process.pid;
+  if(!(await unlockM())){ R('entsperrt',false); return; }
+  const roll=()=>js(`document.documentElement.scrollHeight>innerHeight+400`);
+  for(let i=0;i<40&&!(await roll());i++) await saveM('Balken-'+process.pid+'-'+i,'');
+  const okS=await saveM(TD,Array.from({length:6},(_,i)=>'Notizzeile '+i+' Balken-Text zum Markieren').join('\n')); R('Einträge angelegt, Seite rollt', okS&&await roll());
+  const lage=()=>js(`(()=>{ const h=document.documentElement, o=document.getElementById('help-overlay'); return {seite:innerWidth-h.clientWidth,overlay:o.offsetWidth-o.clientWidth,y:Math.round(scrollY),ov:getComputedStyle(h).overflowY}; })()`);
+  const ziehen=async(root,needle)=>{ const a=await txtPosM(root,needle); if(!a) return {sel:'',p:'',weg:false};
+    await clipboard.selection.writeText(M); await sleep(150); await ensureFocusM();
+    mouse('mouseDown',a.x-3,a.y); await sleep(40); for(let i=1;i<=6;i++){ mouse('mouseMove',a.x-3+220*i/6,a.y,{mod:['leftButtonDown']}); await sleep(50); } mouse('mouseUp',a.x+217,a.y); await sleep(700);
+    const sel=await js('String(getSelection())'), p=await prim(); await js('AlienDesktop.clip.clear()'); await sleep(1000); const pw=await prim();
+    await js('getSelection().removeAllRanges(); true'); return {sel,p,weg:pw===''}; };
+  await js(`(()=>{ const n=[...document.querySelectorAll('#entry-list .entry .t')].find(n=>n.textContent===${JSON.stringify(TD)}); n.scrollIntoView({block:'center'}); window.scrollBy(0,-40); return true; })()`); await sleep(300);
+  const vor=await lage();
+  await js('App.openHelp(); true'); await until(visible('help-overlay'),3000); await sleep(500);
+  const offen=await lage();
+  await js(`(()=>{ document.querySelector('#help-overlay [data-i18n-html="help.pPin"]').scrollIntoView({block:'center'}); return true; })()`); await sleep(300);
+  const mh=await ziehen('#help-overlay [data-i18n-html="help.pPin"]','PIN');
+  await js('App.closeHelp(); true'); await sleep(500);
+  const zu=await lage();
+  const auf=await openDetailM(TD); await sleep(400);
+  const md=auf?await ziehen('#d-notes','Notizzeile 1'):{sel:'',p:'',weg:false};
+  await js('App.closeDetail&&App.closeDetail(); true'); await sleep(300);
+  const ein=offen.seite===0&&offen.overlay>0&&offen.ov==='hidden';
+  R('Handbuch offen: nur der Balken des Overlays (Seite ohne Balken), vorher hatte die Seite einen', vor.seite>0&&ein, {vor,offen});
+  R('Markieren per Maus im offenen Handbuch: PRIMARY = Auswahl, die Frist löscht sie', mh.sel.length>=10&&mh.p===mh.sel&&mh.weg, {selLen:mh.sel.length,gleich:mh.p===mh.sel,weg:mh.weg});
+  R('nach dem Schließen: Rollstand der Seite unverändert, Seite wieder mit Balken', zu.y===vor.y&&zu.seite>0&&zu.ov!=='hidden', {vor:vor.y,zu});
+  R('Markieren per Maus in der Detailansicht danach: PRIMARY = Auswahl, die Frist löscht sie', auf&&md.sel.length>=10&&md.p===md.sel&&md.weg, {auf,selLen:md.sel.length,gleich:md.p===md.sel,weg:md.weg});
 }
 
 app.on('browser-window-created',(_e,w)=>{ if(win) return; win=w;
@@ -1517,6 +1625,8 @@ app.on('browser-window-created',(_e,w)=>{ if(win) return; win=w;
       else if(STEP==='zurueck') await zurueck();
       else if(STEP==='zurnach') await zurnach();
       else if(STEP==='haltweg') await haltweg();
+      else if(STEP==='gatefeld') await gatefeld();
+      else if(STEP==='balken') await balken();
       else if(STEP==='sichern') await sichern();
       else if(STEP==='quit'||STEP==='quithang'){ await quitStep(STEP==='quithang'); return; }   // endet in will-quit (eigene Endmarke)
       else if(STEP==='quitslow'){ await quitSlow(); return; }

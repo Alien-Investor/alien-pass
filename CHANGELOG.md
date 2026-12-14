@@ -1,5 +1,77 @@
 # Changelog — Alien Pass
 
+## v1.25 — 2026-12-15
+
+Wartungs- und Härtungs-Release mit Korrekturen aus den internen Prüfungen der Schwester-Apps (Ausgaben-Tracker, Sachwert-Tresor,
+Alien Notes), jeweils erst an Alien Pass gemessen, und aus einem internen Release-Audit dieser Version in mehreren Runden. Keine Änderung an der
+Verschlüsselung oder am Dateiformat; weiterhin keine Internet-Berechtigung (nur Fingerabdruck).
+- **Android — Fingerabdruck nach dem Update:** Hast du den Fingerabdruck ohne den Haken bei „Auch nach einem Neustart des Handys mit Fingerabdruck
+  entsperren“ eingerichtet, meldet die App nach dem Update einmal „Nach dem Neustart einmal die Passphrase eingeben — danach gilt der Fingerabdruck
+  wieder.“, auch ohne echten Neustart. Nach der Passphrase richtet sie den Fingerabdruck wie nach jedem Neustart selbst neu ein, du bestätigst einmal
+  mit dem Finger. Grund: Die App erkennt einen Neustart jetzt an der Boot-Kennung des Systems statt am Boot-Zähler von Android, den man per
+  USB-Debugging zurückstellen konnte. Einrichtungen mit Haken laufen ohne Meldung weiter.
+- **Android — Fingerabdruck, Abläufe:** Ging die App beim Aktivieren während der Prüfung in den Hintergrund (Home), hing der Vorgang bis zum nächsten
+  Start der App, Aktivieren und Passphrase-Wechsel blieben gesperrt; beim Entsperren konnte derselbe Moment den Knopf lahmlegen. Jetzt bricht der Vorgang
+  ab, beim Aktivieren mit einer Meldung. Unterbrach Home oder der Ein/Aus-Knopf die automatische Neu-Einrichtung nach einem Neustart, schaltete die App den Fingerabdruck
+  ganz ab; jetzt bleibt er eingerichtet, und das nächste Entsperren per Passphrase bietet die Neu-Einrichtung wieder an („Abbrechen“ im Dialog schaltet wie
+  bisher ab). Meldete Android den Fingerabdruck gerade als nicht verfügbar, zeigten die Einstellungen „aus“, obwohl er weiter entsperrte, und Deaktivieren
+  ging nicht; jetzt zeigt die Karte ihn als aktiv, Deaktivieren wirkt. Sperren und erneutes Entsperren während einer offenen Neu-Einrichtung konnte
+  einen zweiten Fingerabdruck-Dialog öffnen; jetzt läuft immer nur einer.
+- **Android — neu registrierte Finger:** Deaktivieren löscht jetzt nur die Einrichtung, nicht mehr den Prüfschlüssel, an dem die App einen neu
+  registrierten Finger erkennt. Kam seither in Android ein Finger dazu, zeigt die App die Warnung am nächsten Sperrbildschirm oder, war sie bis dahin
+  nicht gesperrt, beim nächsten Aktivieren: Das lehnt dann einmal ab („Fingerabdruck NICHT aktiviert: …“), ein zweiter Versuch aktiviert. „Tresor auf diesem Gerät löschen“ löscht auch den Prüfschlüssel, ein neuer Tresor beginnt frisch.
+  Entfernt man die Displaysperre, löscht Android die Schlüssel der App; bisher meldete die App danach nur „zurückgesetzt“, jetzt warnt sie wie bei einem
+  neuen Finger, samt Warnkarte. Kam die Antwort des Systems beim Start erst nach der Passphrase an, ging die Warnung vor einem neuen Finger verloren;
+  jetzt erscheint sie auch dann.
+- **Android — Fehler und späte Antworten:** Ein vorübergehender Fehler im Schlüsselspeicher von Android beim Entsperren per Fingerabdruck löschte die
+  Einrichtung; jetzt bleibt sie, und ein späterer Versuch kann wieder gelingen. Traf eine verspätete Antwort des Fingerabdrucks ein, während die
+  Passphrase geprüft wurde, konnte sie eine richtige Passphrase still verwerfen: Der Sperrbildschirm blieb ohne Meldung stehen. Jetzt öffnet der Tresor.
+- **Automatische Sperre:** Die Android-App misst die Zeit im Hintergrund jetzt mit einer Uhr des Systems, die im Tiefschlaf weiterläuft und sich nicht
+  verstellen lässt. Wer die Uhr zurückstellt, auch nur teilweise bei schlafendem Gerät, hält die App nicht mehr offen; Hintergrund- und
+  Inaktivitäts-Sperre greifen nach der echten Wegzeit. Auch am Desktop sperrt die App, wenn die Uhr während der Abwesenheit hinter den Zeitpunkt des
+  Verlassens zurückgestellt wurde. Warst du weg, während die App nach Passphrase oder Fingerabdruck noch entschlüsselte (App im Hintergrund, Bildschirm
+  aus), und länger als die Hintergrund-Sperre, höchstens 60 Sekunden, sperrt sie danach gleich wieder mit „Automatisch gesperrt“, statt den Tresor oder
+  die Aegis-Hürde zu öffnen. Bei „Sperren im Hintergrund: sofort“ genügt jede Abwesenheit.
+- **Fehlversuchs-Bremse:** Die App zählt einen Versuch mit Passphrase oder Aegis-Code jetzt schon vor der Prüfung und speichert ihn; das Ergebnis
+  berichtigt den Zähler danach. Bei der Passphrase geht so ein Fehlversuch seltener verloren, wenn die App mitten in der Prüfung beendet wird.
+  Gab es Fehlversuche bei weit vorgestellter Uhr und wurde sie danach zurückgestellt, verlangte die App absurde Wartezeiten, etwa ein Jahr; jetzt kappt sie auf höchstens 30 Sekunden und
+  speichert die gekappte Zeit. Ein leeres Passphrase-Feld zählt nicht mehr als Fehlversuch (bisher brachte dreimal Enter die Wartezeit), die App meldet
+  „Bitte die Passphrase eingeben.“ Dieselbe Meldung kommt jetzt auch beim Passphrase-Wechsel, beim Import eines Backups und beim Aktivieren von
+  Fingerabdruck (Android) und PIN (Desktop), statt „falsch“.
+- **Rückfragen:** Ein Tipp auf OK zählt erst 0,4 Sekunden nach dem Öffnen der Rückfrage. Bisher lag OK an manchen Rollstellen genau dort, wo eben noch
+  „Endgültig löschen“ oder „Tresor auf diesem Gerät löschen“ stand, und ein Doppeltipp löschte ohne echte Rückfrage. „Abbrechen“ und Escape wirken
+  sofort. Enter im Eingabefeld einer Rückfrage wartet ebenso, die Wiederholung einer gehaltenen Taste bestätigt nie.
+- **Beschädigte Tresordatei:** Stimmte der Schlüssel, fehlte im Inhalt aber die Eintragsliste, öffneten Passphrase, Fingerabdruck und PIN einen leeren
+  Tresor, und schon die nächste Änderung einer Einstellung überschrieb die Datei damit. Jetzt meldet die App „Die Datei ließ sich öffnen, ihr Inhalt ist
+  aber beschädigt oder ungültig. Nichts wurde geändert.“ und zählt keinen Fehlversuch; auch der Import nimmt eine solche Datei nicht mehr an. Scheiterte
+  das Öffnen an zu vielen Einträgen, blieb ein TOTP-Schlüssel aus dem Tresor im Text der letzten Textsuche der Skript-Engine stehen; den leert die App
+  jetzt auch dann. Bei unzulässigen Argon2-Parametern der eigenen Tresordatei sagt der Sperrbildschirm jetzt „… nicht geöffnet, nichts wurde
+  geändert.“ statt „Import abgelehnt“.
+- **Meldungen unten am Bildschirm:** Die Regel aus v1.24 ließ einen Tipp auf eine Meldung bei offener Auswahl-Liste zu allem durch, was darunter lag,
+  auch zu OK der Rückfrage „Kategorie…“, zu Kästchen im Formular oder zu „Jetzt sperren“. Jetzt erreicht ein Tipp auf die Meldung nur einen Eintrag der
+  offenen Auswahl-Liste genau darunter, sonst fängt die Meldung ihn ab; „Rückgängig“ geht wie bisher. In der Mehrfachauswahl steht die Meldung über der
+  Leiste unten, auch wenn diese mehrzeilig wird, und der letzte Eintrag lässt sich ganz darüber rollen. Der Knopf heißt in
+  Detailansicht und Auswahlleiste jetzt einheitlich „Favorit entfernen“ (vorher „Kein Favorit“ bzw. „Favorit weg“).
+- **Desktop — Markieren mit der Maus:** Hieltest du eine Markierung in der Passphrase am Sperrbildschirm mit gedrückter Maustaste, während die App das
+  Feld nach der Prüfung leerte, blieb der markierte Teil in der Mittelklick-Auswahl, auch nach Ablauf der Zeit und nach dem Sperren. Jetzt löscht die
+  App ihn.
+- **Handbuch:** Der Abschnitt zur PIN (Desktop) sagte seit v1.24, veränderte Kopfdaten verwerfen die PIN. Das galt nicht pauschal: Verworfen wird sie bei
+  einer getauschten Tresordatei oder einem veränderten Schlüsselbereich; ist die Datei nur beschädigt oder nicht lesbar, meldet die App das und behält die
+  PIN. Am Desktop zeigte das offene Handbuch zwei Bildlaufleisten (Seite und Handbuch); jetzt nur seine eigene, die Seite dahinter rollt nicht mit und
+  steht nach dem Schließen, wo sie war.
+- **Darstellung:** Grauer Hinweistext ist in beiden Darstellungen heller, in der Soft-Darstellung auch das Rot, gerade auf den roten Löschen-Knöpfen;
+  alle gemessenen Stellen erreichen jetzt ein Kontrastverhältnis von mindestens 4,5:1. Warnzeichen, Haken, Sterne (Favorit), Schließen-X, das Symbol der
+  Mehrfachauswahl, der Pfeil an den Auswahlfeldern und die Stärke-Balken sind jetzt eigene Grafiken statt Unicode-Zeichen, denn alte Samsung-Geräte
+  färben solche Zeichen teils als Emoji ein. In Menüpfaden stehen Worte oder „›“ statt Pfeilen, die Trenner-Auswahl im Generator zeigt „Leerzeichen“ und
+  „keiner“. Das Papierkorb-Symbol neben der Suche sitzt auch bei leerem Papierkorb mittig in seinem Knopf.
+- **Build und Veröffentlichung:** Die Endkontrolle der fertigen APK liest das Archiv jetzt mit einem eigenen, strengen Leser statt mit unzip, das
+  Dateinamen in einem Sonderfall anders las als Android: Eine präparierte APK hätte der Prüfung andere Programmdateien zeigen können als dem Gerät. Ein
+  mehrdeutig lesbares Archiv lehnt sie ab, und mehr Teile der APK, darunter das ganze Manifest und die Backup-Regeln, prüft sie gegen feste Werte. Die
+  Abhängigkeitsliste, die das Android-Build-Werkzeug verschlüsselt und nur für Google lesbar in den Signaturbereich legte, ist abgeschaltet; Zertifikat und
+  Signatur-Fingerprint bleiben gleich. Build und Veröffentlichung laufen in einer bereinigten Umgebung mit gepinnten Prüfwerkzeugen, prüfen vorher die
+  Git-Daten des Repos, verlangen genau einen Signierer und gleichen die Dateien vor und nach dem Hochladen mit den geprüften ab.
+- **Desktop — Electron** bleibt bei 44.7.2.
+
 ## v1.24 — 2026-11-08
 
 Kleines Release: eigenes App-Symbol, eine Korrektur beim Teilen auf Android aus dem internen Audit der Schwester-App Alien Fitness, an Alien Pass
