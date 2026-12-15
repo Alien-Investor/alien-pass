@@ -11,7 +11,7 @@ Schwester-App des [Sachwert-Tresors](https://github.com/Alien-Investor/sachwert-
 ## 📲 Installieren (Android / GrapheneOS)
 
 Bewusst **nicht im Google Play Store**. Verteilung über signierte Releases von der eigenen Download-Adresse
-[api.alien-investor.org/downloads/alien-pass/](https://api.alien-investor.org/downloads/alien-pass/) und im [Zap Store](https://zapstore.dev).
+[api.alien-investor.org/downloads/alien-pass/](https://api.alien-investor.org/downloads/alien-pass/) und im [Zapstore](https://zapstore.dev).
 Jedes Release liegt zusätzlich als Spiegel hier auf [GitHub](https://github.com/Alien-Investor/alien-pass/releases).
 Empfohlen über **[Obtainium](https://github.com/ImranR98/Obtainium)**, in Obtainium **„App hinzufügen“**:
 
